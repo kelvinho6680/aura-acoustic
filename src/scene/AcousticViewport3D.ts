@@ -200,6 +200,11 @@ export class AcousticViewport3D {
 
   private heatmapCanvas: HTMLCanvasElement;
   private heatmapCtx: CanvasRenderingContext2D;
+  private heatmapImgData: ImageData;
+  private heatmapSplBuf: Float32Array;
+  private easeLut: Uint8Array;
+  private turboLut: Uint8Array;
+  private stiLut: Uint8Array;
   private heatmapTexture: THREE.CanvasTexture;
   private heatmapMesh: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
@@ -321,6 +326,11 @@ export class AcousticViewport3D {
     this.heatmapCanvas.width = 768;
     this.heatmapCanvas.height = 512;
     this.heatmapCtx = this.heatmapCanvas.getContext('2d')!;
+    this.heatmapImgData = this.heatmapCtx.createImageData(768, 512);
+    this.heatmapSplBuf = new Float32Array(768 * 512);
+    this.easeLut = this.buildColorLut(easeAcousticColor);
+    this.turboLut = this.buildColorLut(turboColor);
+    this.stiLut = this.buildColorLut((t) => stiAcousticColor(0.3 + t * 0.55));
     this.heatmapTexture = new THREE.CanvasTexture(this.heatmapCanvas);
     this.heatmapTexture.colorSpace = THREE.SRGBColorSpace;
     this.heatmapTexture.minFilter = THREE.LinearMipmapLinearFilter;
@@ -1810,6 +1820,18 @@ export class AcousticViewport3D {
     return ((a * t + b) * t + c) * t + p1;
   }
 
+  private buildColorLut(fn: (t: number) => [number, number, number]): Uint8Array {
+    const size = 512;
+    const lut = new Uint8Array(size * 3);
+    for (let i = 0; i < size; i++) {
+      const [r, g, b] = fn(i / (size - 1));
+      lut[i * 3] = r;
+      lut[i * 3 + 1] = g;
+      lut[i * 3 + 2] = b;
+    }
+    return lut;
+  }
+
   private drawHeatmap(
     grid: Float32Array,
     gw: number,
@@ -1821,15 +1843,15 @@ export class AcousticViewport3D {
   ) {
     const cw = this.heatmapCanvas.width;
     const ch = this.heatmapCanvas.height;
-    const imgData = this.heatmapCtx.createImageData(cw, ch);
+    const imgData = this.heatmapImgData;
     const data = imgData.data;
+    const splBuf = this.heatmapSplBuf;
 
     const isSti = style === 'sti';
-    // Professional dynamic range: tight ±9 dB around targetSPL makes ±1.5 dB acoustic structure vividly legible!
     const minSPL = style === 'absolute' ? 70 : targetSPL - 10;
     const maxSPL = style === 'absolute' ? 102 : targetSPL + 8;
-    const span = Math.max(6, maxSPL - minSPL);
-    const splBuf = new Float32Array(cw * ch);
+    const invSpan = 1 / Math.max(6, maxSPL - minSPL);
+    const lut = isSti ? this.stiLut : style === 'turbo' ? this.turboLut : this.easeLut;
 
     const sampleGrid = (ix: number, iy: number) => {
       const cx = ix < 0 ? 0 : ix >= gw ? gw - 1 : ix;
@@ -1837,14 +1859,22 @@ export class AcousticViewport3D {
       return grid[cy * gw + cx];
     };
 
-    // 1. Bicubic Catmull-Rom upsampling for silky-smooth acoustic field surface
+    // 1. Bicubic Catmull-Rom upsampling with C1-continuous feathered iso-band shading (eliminates harsh paint-bucket cliffs)
+    const invCwMinus1 = 1 / (cw - 1);
+    const invChMinus1 = 1 / (ch - 1);
+    const edgeFeatherPx = 18;
+
     for (let py = 0; py < ch; py++) {
-      const gy = (py / (ch - 1)) * (gh - 1);
+      const gy = py * invChMinus1 * (gh - 1);
       const y1 = Math.floor(gy);
       const fy = gy - y1;
 
+      // Subtle architectural wall-edge ambient vignette so the acoustic plane blends naturally into the 3D room
+      const edgeDistY = py < ch - 1 - py ? py : ch - 1 - py;
+      const vigY = edgeDistY < edgeFeatherPx ? edgeDistY / edgeFeatherPx : 1;
+
       for (let px = 0; px < cw; px++) {
-        const gx = (px / (cw - 1)) * (gw - 1);
+        const gx = px * invCwMinus1 * (gw - 1);
         const x1 = Math.floor(gx);
         const fx = gx - x1;
 
@@ -1855,38 +1885,58 @@ export class AcousticViewport3D {
 
         const rawVal = this.cubicHermite(r0, r1, r2, r3, fy);
         const val = isSti ? Math.max(0, Math.min(0.99, rawVal)) : rawVal;
-        splBuf[py * cw + px] = val;
+        const cell = py * cw + px;
+        splBuf[cell] = val;
 
-        let rgb: [number, number, number];
+        let lutT: number;
         if (isSti) {
-          const bandStep = 0.05;
-          const quantized = Math.floor(val / bandStep) * bandStep + bandStep * 0.5;
-          const blended = quantized * 0.72 + val * 0.28;
-          rgb = stiAcousticColor(blended);
+          // Smooth C1-feathered 0.05 STI micro-banding: 82% continuous field + 18% gentle perceptual steps
+          const u = val / 0.05;
+          const base = Math.floor(u);
+          const frac = u - base;
+          const smooth = frac * frac * (3 - 2 * frac);
+          const softVal = (base + 0.5 + (smooth - 0.5) * 0.78) * 0.05;
+          const blended = val * 0.82 + softVal * 0.18;
+          lutT = (blended - 0.3) / 0.55;
         } else {
-          // Color mapping: EASE mode uses crisp 1.5 dB scientific iso-bands blended smoothly at boundaries
-          let normT = (val - minSPL) / span;
+          let normT = (val - minSPL) * invSpan;
           if (style === 'ease') {
+            // Smooth C1-feathered 1.5 dB acoustic structure: zero sudden jumps across 0.1 dB boundaries
             const bandStep = 1.5;
-            const quantized = Math.floor(val / bandStep) * bandStep + bandStep * 0.5;
-            const qT = (quantized - minSPL) / span;
-            normT = qT * 0.82 + normT * 0.18;
+            const u = val / bandStep;
+            const base = Math.floor(u);
+            const frac = u - base;
+            const smooth = frac * frac * (3 - 2 * frac);
+            const softVal = (base + 0.5 + (smooth - 0.5) * 0.78) * bandStep;
+            const qT = (softVal - minSPL) * invSpan;
+            normT = normT * 0.78 + qT * 0.22;
           }
-          rgb = style === 'turbo' ? turboColor(normT) : easeAcousticColor(normT);
+          lutT = normT;
         }
 
-        const idx = (py * cw + px) * 4;
-        data[idx] = rgb[0];
-        data[idx + 1] = rgb[1];
-        data[idx + 2] = rgb[2];
+        const clampedT = lutT < 0 ? 0 : lutT > 1 ? 1 : lutT;
+        const lutIdx = Math.round(clampedT * 511) * 3;
+
+        const edgeDistX = px < cw - 1 - px ? px : cw - 1 - px;
+        const vigX = edgeDistX < edgeFeatherPx ? edgeDistX / edgeFeatherPx : 1;
+        const vigMin = vigX < vigY ? vigX : vigY;
+        const edgeShade = 0.89 + 0.11 * (vigMin * vigMin * (3 - 2 * vigMin));
+
+        const idx = cell * 4;
+        data[idx] = Math.round(lut[lutIdx] * edgeShade);
+        data[idx + 1] = Math.round(lut[lutIdx + 1] * edgeShade);
+        data[idx + 2] = Math.round(lut[lutIdx + 2] * edgeShade);
         data[idx + 3] = 255;
       }
     }
 
-    // 2. Gradient-Normalized Anti-Aliased Iso-SPL / Iso-STI Contours (zero staircase jaggies!)
+    // 2. Sub-pixel Anti-Aliased Iso-Contours with Smooth Flat-Region Fade-Out
+    // Prevents blotchy/thick artifacts in uniform plateau zones while keeping crisp topographic clarity
     const minorStep = isSti ? 0.05 : style === 'ease' ? 1.5 : 3.0;
     const majorStep = isSti ? 0.1 : 3.0;
-    const minGrad = isSti ? 0.00008 : 0.004;
+    const minGrad = isSti ? 0.0001 : 0.0045;
+    const fullGrad = minGrad * 5.5;
+    const invGradSpan = 1 / (fullGrad - minGrad);
 
     for (let py = 1; py < ch - 1; py++) {
       const row = py * cw;
@@ -1896,64 +1946,72 @@ export class AcousticViewport3D {
         const gx = (splBuf[i + 1] - splBuf[i - 1]) * 0.5;
         const gy = (splBuf[i + cw] - splBuf[i - cw]) * 0.5;
         const grad = Math.hypot(gx, gy);
-        if (grad < minGrad) continue;
+        if (grad <= minGrad) continue;
 
-        // Distance in pixels to nearest major (3 dB / 0.10 STI) & minor (1.5 dB / 0.05 STI) iso-contour
+        const gNorm = Math.min(1, (grad - minGrad) * invGradSpan);
+        const gradFade = gNorm * gNorm * (3 - 2 * gNorm);
+
         const majPhase = Math.abs((((val / majorStep) % 1) + 1) % 1 - 0.5);
         const majDistPx = ((0.5 - majPhase) * majorStep) / grad;
 
         let lineStrength = 0;
         let isMajor = false;
-        if (majDistPx < 1.35) {
-          lineStrength = Math.max(0, 1 - majDistPx / 1.35) * 0.62;
+        if (majDistPx < 0.95) {
+          const t = 1 - majDistPx / 0.95;
+          const aa = t * t * (3 - 2 * t);
+          lineStrength = aa * 0.24 * gradFade;
           isMajor = true;
         } else if (style === 'ease' || isSti) {
           const minPhase = Math.abs((((val / minorStep) % 1) + 1) % 1 - 0.5);
           const minDistPx = ((0.5 - minPhase) * minorStep) / grad;
-          if (minDistPx < 0.95) {
-            lineStrength = Math.max(0, 1 - minDistPx / 0.95) * 0.28;
+          if (minDistPx < 0.72) {
+            const t = 1 - minDistPx / 0.72;
+            const aa = t * t * (3 - 2 * t);
+            lineStrength = aa * 0.09 * gradFade;
           }
         }
 
-        if (lineStrength > 0.01) {
+        if (lineStrength > 0.006) {
           const idx = i * 4;
-          // Dark crisp engineering ink for major contours (like EASE / Soundvision), subtle dark for minor
-          const targetInk = isMajor ? 10 : 20;
-          data[idx] = Math.round(data[idx] * (1 - lineStrength) + targetInk * lineStrength);
-          data[idx + 1] = Math.round(data[idx + 1] * (1 - lineStrength) + targetInk * lineStrength);
-          data[idx + 2] = Math.round(data[idx + 2] * (1 - lineStrength) + targetInk * lineStrength);
+          // Refined translucent slate-ink shading (harmonizes cleanly across blue, emerald, amber, and crimson zones)
+          const targetR = isMajor ? 14 : 24;
+          const targetG = isMajor ? 18 : 28;
+          const targetB = isMajor ? 28 : 38;
+          const inv = 1 - lineStrength;
+          data[idx] = Math.round(data[idx] * inv + targetR * lineStrength);
+          data[idx + 1] = Math.round(data[idx + 1] * inv + targetG * lineStrength);
+          data[idx + 2] = Math.round(data[idx + 2] * inv + targetB * lineStrength);
         }
       }
     }
 
     this.heatmapCtx.putImageData(imgData, 0, 0);
 
-    // 3. Architectural 2m Coordinate Grid & Engineering dB Value Stamps
+    // 3. Subtle Architectural Coordinate Grid & Refined Engineering dB Spot-Check Pills
     if (showContourGrid) {
       const ctx = this.heatmapCtx;
       const metersPerDiv = room.L > 18 ? 3 : 2;
       const divX = Math.max(2, Math.round(room.L / metersPerDiv));
       const divZ = Math.max(2, Math.round(room.W / metersPerDiv));
 
-      ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.11)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let i = 1; i < divX; i++) {
-        const x = (i / divX) * cw;
+        const x = Math.round((i / divX) * cw) + 0.5;
         ctx.moveTo(x, 0);
         ctx.lineTo(x, ch);
       }
       for (let j = 1; j < divZ; j++) {
-        const y = (j / divZ) * ch;
+        const y = Math.round((j / divZ) * ch) + 0.5;
         ctx.moveTo(0, y);
         ctx.lineTo(cw, y);
       }
       ctx.stroke();
 
-      // Stamp clean engineering dB spot-check readouts directly across the listening plane (like EASE / Odeon)
       const cols = 5;
       const rows = 3;
-      ctx.font = 'bold 13px "JetBrains Mono", ui-monospace, monospace';
+      ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
 
@@ -1964,21 +2022,20 @@ export class AcousticViewport3D {
         for (let c = 0; c < cols; c++) {
           const px = Math.round(((c + 0.5) / cols) * cw);
           const worldX = -room.L / 2 + (px / cw) * room.L;
-          // Skip labels that would sit underneath a structural pillar column
           if (pillarList.some((p) => Math.hypot(worldX - p.x, worldZ - p.z) < p.r + 0.72)) continue;
           const v = splBuf[py * cw + px];
           if (isSti ? v <= 0.01 : v < 45) continue;
           const label = isSti ? `${v.toFixed(2)}` : `${v.toFixed(1)}`;
-          const boxW = 42;
-          const boxH = 19;
-          ctx.fillStyle = 'rgba(6, 9, 14, 0.72)';
+          const boxW = 40;
+          const boxH = 18;
+          ctx.fillStyle = 'rgba(9, 13, 20, 0.62)';
           ctx.beginPath();
-          ctx.roundRect(px - boxW / 2, py - boxH / 2, boxW, boxH, 5);
+          ctx.roundRect(px - boxW / 2, py - boxH / 2, boxW, boxH, 9);
           ctx.fill();
-          ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
-          ctx.lineWidth = 1;
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+          ctx.lineWidth = 0.85;
           ctx.stroke();
-          ctx.fillStyle = '#FFFFFF';
+          ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
           ctx.fillText(label, px, py + 0.5);
         }
       }

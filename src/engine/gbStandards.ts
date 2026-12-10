@@ -2,6 +2,7 @@ import { evaluateLayout } from './acoustics';
 import { hasUsableMeasuredPolar } from './polarParser';
 import type {
   AcousticMetrics,
+  FreqBand,
   GbComplianceReport,
   GbStandardId,
   MaterialSelection,
@@ -85,7 +86,8 @@ export function evaluateGbCompliance(
   metrics: AcousticMetrics,
   targetSPL: number,
   usePrecisionISM: boolean,
-  materials?: MaterialSelection
+  materials?: MaterialSelection,
+  currentFreq?: FreqBand
 ): GbComplianceReport {
   const spec = GB_STANDARDS.find((s) => s.id === standardId) || GB_STANDARDS[0];
   const V = Math.max(50, room.L * room.W * room.H);
@@ -95,9 +97,15 @@ export function evaluateGbCompliance(
   const rtMin = Number(Math.max(0.35, rtIdealCenter * 0.72).toFixed(2));
   const rtMax = Number(Math.min(1.55, rtIdealCenter * 1.38).toFixed(2));
 
-  // Evaluate both 1kHz and 4kHz audience uniformity accurately with current boundary materials
-  const eval1k = evaluateLayout(room, speakers, catalog, '1000', targetSPL, usePrecisionISM, materials);
-  const eval4k = evaluateLayout(room, speakers, catalog, '4000', targetSPL, usePrecisionISM, materials);
+  // Reuse already-simulated grid metrics when currentFreq matches 1kHz or 4kHz to avoid redundant 96x64 passes
+  const eval1k =
+    currentFreq === '1000'
+      ? { avg: metrics.avgSPL, uniformity: metrics.uniformity }
+      : evaluateLayout(room, speakers, catalog, '1000', targetSPL, usePrecisionISM, materials);
+  const eval4k =
+    currentFreq === '4000'
+      ? { avg: metrics.avgSPL, uniformity: metrics.uniformity }
+      : evaluateLayout(room, speakers, catalog, '4000', targetSPL, usePrecisionISM, materials);
 
   // Estimate achievable Max SPL at audience plane (accounting for +16dB peak headroom above nominal program level)
   const headroomBoost = speakers.length > 0 ? 16 : 0;

@@ -69,7 +69,8 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
         metrics,
         payload.targetSPL,
         useISM,
-        payload.materials
+        payload.materials,
+        '1000'
       ),
     [gbStd, payload, metrics, useISM]
   );
@@ -292,7 +293,7 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
                 className="h-2 rounded-full"
                 style={{
                   background:
-                    'linear-gradient(90deg, #181860 0%, #1d4ed8 16%, #06b6d4 32%, #10b981 48%, #84cc16 62%, #facc15 76%, #f97316 89%, #dc2626 100%)'
+                    'linear-gradient(90deg, #161e54 0%, #1e4ec4 15%, #0e94b2 30%, #10b47e 48%, #7ec22a 64%, #e4b622 78%, #e26624 90%, #b8222a 100%)'
                 }}
               />
               <div className="flex justify-between font-mono-num text-[9px] text-[#9CA3AF] mt-0.5">

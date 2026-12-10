@@ -250,8 +250,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   // GB/T 28049-2011 Compliance Verification Report
   const compliance = useMemo(
     () =>
-      evaluateGbCompliance(gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials),
-    [gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials]
+      evaluateGbCompliance(gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials, freq),
+    [gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials, freq]
   );
 
   // Real-measurement / EASE 5 benchmark summary (only populated when user enters genuine readings)
@@ -579,7 +579,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     ? 'linear-gradient(90deg, #b91c1c 0%, #f97316 27%, #facc15 45%, #84cc16 55%, #10b981 73%, #06b6d4 86%, #38bdf8 100%)'
     : heatmapStyle === 'turbo'
       ? 'linear-gradient(90deg, #30123b 0%, #4662d7 18%, #36aaf9 35%, #1ae4b6 50%, #72fe5e 65%, #faba39 80%, #f66b19 92%, #7a0403 100%)'
-      : 'linear-gradient(90deg, #181860 0%, #1d4ed8 16%, #06b6d4 32%, #10b981 48%, #84cc16 62%, #facc15 76%, #f97316 89%, #dc2626 100%)';
+      : 'linear-gradient(90deg, #161e54 0%, #1e4ec4 15%, #0e94b2 30%, #10b47e 48%, #7ec22a 64%, #e4b622 78%, #e26624 90%, #b8222a 100%)';
 
   return (
     <div className="w-screen h-screen overflow-hidden relative text-white text-sm select-none">
