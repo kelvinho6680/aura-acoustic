@@ -38,6 +38,7 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
 
   const accent = payload.brand.accentColor || '#00E599';
   const useISM = payload.usePrecisionISM ?? true;
+  const coherentPhase = payload.coherentPhase ?? false;
   const gbStd = payload.gbStandardId ?? 'meeting_1';
 
   const metrics = useMemo(
@@ -49,9 +50,10 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
         payload.catalog,
         payload.freq,
         payload.targetSPL,
-        useISM
+        useISM,
+        coherentPhase
       ),
-    [payload, useISM]
+    [payload, useISM, coherentPhase]
   );
 
   const verdict = useMemo(
@@ -70,9 +72,10 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
         payload.targetSPL,
         useISM,
         payload.materials,
-        '1000'
+        '1000',
+        coherentPhase
       ),
-    [gbStd, payload, metrics, useISM]
+    [gbStd, payload, metrics, useISM, coherentPhase]
   );
 
   const bom = useMemo(
@@ -132,9 +135,10 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
       waveSpeed: 0.9,
       targetSPL: payload.targetSPL,
       heatmapStyle: 'ease',
-      usePrecisionISM: useISM
+      usePrecisionISM: useISM,
+      coherentPhase
     });
-  }, [payload, metrics, accent, waveAnim, useISM]);
+  }, [payload, metrics, accent, waveAnim, useISM, coherentPhase]);
 
   const handleSwitchView = (mode: CameraViewMode) => {
     setViewMode(mode);

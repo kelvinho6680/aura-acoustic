@@ -58,6 +58,14 @@ body {
   background: rgba(255, 255, 255, 0.34);
 }
 
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
 /* Precision Range Sliders */
 input[type="range"].aura-slider {
   -webkit-appearance: none;
@@ -72,17 +80,18 @@ input[type="range"].aura-slider {
 input[type="range"].aura-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   border-radius: 50%;
   background: var(--brand-accent);
-  border: 2.5px solid #040608;
+  border: 2.5px solid #0b0e12;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.22), 0 0 10px rgba(0, 229, 153, 0.3);
   cursor: pointer;
-  transition: transform 0.12s ease, background-color 0.12s ease;
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
 }
 input[type="range"].aura-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.14);
-  background: #ffffff;
+  transform: scale(1.16);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35), 0 0 14px rgba(0, 229, 153, 0.5);
 }
 
 /* 3D Diagnostic Pin */

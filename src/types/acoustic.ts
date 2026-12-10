@@ -1,5 +1,6 @@
 export type SpeakerType = 'ceiling' | 'point' | 'column';
 export type FreqBand = '250' | '1000' | '4000' | 'A';
+export type OctaveBand7 = 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000;
 export type CeilingType = 'flat' | 'baffle';
 export type CameraViewMode = '2d' | '3d' | 'section';
 export type TierKey = 'economy' | 'standard' | 'flagship';
@@ -108,6 +109,8 @@ export interface PlacedSpeaker {
   pan: number;
   tilt: number;
   gain: number;
+  /** Optional DSP time-alignment delay in milliseconds (0-60 ms, default 0) */
+  delayMs?: number;
 }
 
 export interface RoomConfig {
@@ -120,6 +123,8 @@ export interface RoomConfig {
   sceneType?: string;
   /** Background ambient noise level in dBA (default 42 dBA for standard conference rooms) */
   ambientNoiseDb?: number;
+  /** Audience tiered/raked floor slope angle in degrees (0 = flat, up to 15 deg) */
+  seatingRakeDeg?: number;
 }
 
 export interface MaterialOption {
@@ -140,14 +145,27 @@ export interface PillarCoord {
   r: number;
 }
 
+export interface ZoneMetric {
+  id: 'front' | 'center' | 'rear' | 'sides';
+  label: string;
+  avgSPL: number;
+  uniformity: number;
+  avgSti: number;
+  coveragePct: number;
+  sampleCount: number;
+  pass: boolean;
+}
+
 export interface AcousticMetrics {
   avgSPL: number;
   uniformity: number;
   coveragePct: number;
   rt60: { 250: number; 1000: number; 4000: number };
+  rt60Octave7: Record<OctaveBand7, number>;
   alphas: { 250: number; 1000: number; 4000: number };
   V: number;
   sti: number;
+  stiOctave7: Record<OctaveBand7, number>;
   gridW: number;
   gridH: number;
   splGrid: Float32Array | null;
@@ -155,6 +173,8 @@ export interface AcousticMetrics {
   drRatioDb: number;
   ambientNoiseDb: number;
   engineMode: 'DIRECT_FAST' | 'ISM_HYBRID';
+  coherentPhase: boolean;
+  zones: ZoneMetric[];
 }
 
 export interface DiagnosticItem {
@@ -256,6 +276,7 @@ export interface SharePayload {
   overrides?: BomPricingConfig['overrides'];
   gbStandardId?: GbStandardId;
   usePrecisionISM?: boolean;
+  coherentPhase?: boolean;
   brand: {
     brandName: string;
     brandSub: string;

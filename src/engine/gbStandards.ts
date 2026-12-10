@@ -87,7 +87,8 @@ export function evaluateGbCompliance(
   targetSPL: number,
   usePrecisionISM: boolean,
   materials?: MaterialSelection,
-  currentFreq?: FreqBand
+  currentFreq?: FreqBand,
+  coherentPhase = false
 ): GbComplianceReport {
   const spec = GB_STANDARDS.find((s) => s.id === standardId) || GB_STANDARDS[0];
   const V = Math.max(50, room.L * room.W * room.H);
@@ -101,11 +102,11 @@ export function evaluateGbCompliance(
   const eval1k =
     currentFreq === '1000'
       ? { avg: metrics.avgSPL, uniformity: metrics.uniformity }
-      : evaluateLayout(room, speakers, catalog, '1000', targetSPL, usePrecisionISM, materials);
+      : evaluateLayout(room, speakers, catalog, '1000', targetSPL, usePrecisionISM, materials, false, undefined, coherentPhase);
   const eval4k =
     currentFreq === '4000'
       ? { avg: metrics.avgSPL, uniformity: metrics.uniformity }
-      : evaluateLayout(room, speakers, catalog, '4000', targetSPL, usePrecisionISM, materials);
+      : evaluateLayout(room, speakers, catalog, '4000', targetSPL, usePrecisionISM, materials, false, undefined, coherentPhase);
 
   // Estimate achievable Max SPL at audience plane (accounting for +16dB peak headroom above nominal program level)
   const headroomBoost = speakers.length > 0 ? 16 : 0;
@@ -169,9 +170,9 @@ export function evaluateGbCompliance(
   // Deterministic report authenticity fingerprint (FNV-1a 32-bit hex)
   const rawSeed = JSON.stringify({
     std: standardId,
-    room: [room.L, room.W, room.H, room.He, room.pillars, room.ambientNoiseDb ?? 42],
+    room: [room.L, room.W, room.H, room.He, room.pillars, room.ambientNoiseDb ?? 42, room.seatingRakeDeg ?? 0],
     mat: materials ? [materials.ceiling, materials.wall, materials.floor] : null,
-    sp: speakers.map((s) => [s.modelId, s.x, s.y, s.z, s.pan, s.tilt, s.gain]),
+    sp: speakers.map((s) => [s.modelId, s.x, s.y, s.z, s.pan, s.tilt, s.gain, s.delayMs ?? 0]),
     models: usedModelIds.map((id) => {
       const m = catalog.find((c) => c.id === id);
       if (!m) return [id, null];
@@ -181,6 +182,7 @@ export function evaluateGbCompliance(
       return [m.id, m.maxSPL, m.covH, m.covV, polarKey];
     }),
     ism: usePrecisionISM,
+    coh: coherentPhase,
     max: maxAchievableSPL.toFixed(1),
     rt: rt1k.toFixed(2),
     uni: uni1k.toFixed(1),

@@ -18,6 +18,7 @@ import { formatCurrency } from '../engine/bomEngine';
 import { computeTextSha256, downloadPolarTemplateCsv, hasUsableMeasuredPolar, parsePolarFile } from '../engine/polarParser';
 import type { BrandConfig, SpeakerModel, SpeakerType } from '../types/acoustic';
 import { BrandMark } from './BrandMark';
+import { ModalShell } from './ModalShell';
 import { PolarPlotSvg } from './PolarPlotSvg';
 
 interface OemAdminModalProps {
@@ -45,8 +46,6 @@ export function OemAdminModal({
 }: OemAdminModalProps) {
   const [tab, setTab] = useState<'brand' | 'catalog'>('brand');
   const [editing, setEditing] = useState<SpeakerModel | null>(null);
-
-  if (!open) return null;
 
   const accent = brand.accentColor;
 
@@ -162,108 +161,101 @@ export function OemAdminModal({
   };
 
   return (
-    <div className="no-print fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-      <div className="glass-panel rounded-2xl w-full max-w-5xl border border-white/15 overflow-hidden flex flex-col max-h-[90vh]">
+    <ModalShell open={open} onClose={onClose} panelClassName="max-w-5xl max-h-[90vh]" backdropClassName="no-print p-3 sm:p-4">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-white/12 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div
-              style={{ backgroundColor: `${accent}20`, color: accent, borderColor: `${accent}55` }}
-              className="w-8 h-8 rounded-xl border flex items-center justify-center"
-            >
-              <Building2 className="w-4 h-4" />
+        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/14 text-white flex items-center justify-center shrink-0">
+              <Building2 className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-white">厂家白标 OEM 与品牌产品库中心</h2>
-              <p className="text-xs text-[#9CA3AF]">
-                面向音响品牌厂家 / 省级总代：10 秒换装自有品牌与产品库，让全国经销商自助选型报价
+              <h2 className="text-base sm:text-lg font-bold text-white">厂家白标 OEM 与品牌产品库</h2>
+              <p className="text-xs sm:text-[13px] text-[#9CA3AF] mt-0.5">
+                换装自有品牌视觉与音箱产品库，同步至工作台、PDF 方案书与手机 H5
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="text-[#9CA3AF] hover:text-white p-1.5 rounded-lg hover:bg-white/10">
+          <button onClick={onClose} className="text-[#9CA3AF] hover:text-white p-2 rounded-xl hover:bg-white/10">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tabs */}
-        <div className="px-5 py-2.5 bg-[#090B0E] border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
+        <div className="px-5 sm:px-6 py-3 bg-[#090B0E] border-b border-white/10 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setTab('brand')}
-              style={tab === 'brand' ? { backgroundColor: accent, color: '#000' } : undefined}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${
-                tab === 'brand' ? '' : 'bg-[#0F1215] text-[#D1D5DB] border border-white/15'
+              className={`px-4 py-2 rounded-full text-[13px] font-semibold flex items-center gap-1.5 transition ${
+                tab === 'brand'
+                  ? 'bg-white text-black'
+                  : 'bg-white/[0.05] text-[#D1D5DB] hover:text-white border border-white/12'
               }`}
             >
-              <Palette className="w-3.5 h-3.5" />
-              品牌白标 OEM 设置
+              <Palette className="w-4 h-4" />
+              品牌白标设置
             </button>
             <button
               onClick={() => setTab('catalog')}
-              style={tab === 'catalog' ? { backgroundColor: accent, color: '#000' } : undefined}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${
-                tab === 'catalog' ? '' : 'bg-[#0F1215] text-[#D1D5DB] border border-white/15'
+              className={`px-4 py-2 rounded-full text-[13px] font-semibold flex items-center gap-1.5 transition ${
+                tab === 'catalog'
+                  ? 'bg-white text-black'
+                  : 'bg-white/[0.05] text-[#D1D5DB] hover:text-white border border-white/12'
               }`}
             >
-              <Package className="w-3.5 h-3.5" />
-              自有音箱产品库 ({catalog.length})
+              <Package className="w-4 h-4" />
+              自有音箱库 ({catalog.length})
             </button>
           </div>
 
           <div className="flex items-center gap-2">
-            <label className="px-3 py-1.5 rounded-full bg-[#0F1215] hover:bg-[#191E24] border border-white/18 text-xs text-white cursor-pointer flex items-center gap-1.5">
+            <label className="px-3.5 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/15 text-[13px] text-white cursor-pointer flex items-center gap-1.5">
               <Upload className="w-3.5 h-3.5" />
-              导入配置 JSON
+              导入 JSON
               <input type="file" accept=".json" onChange={handleImportCatalogJson} className="hidden" />
             </label>
             <button
               onClick={handleExportCatalogJson}
-              className="px-3 py-1.5 rounded-full bg-[#0F1215] hover:bg-[#191E24] border border-white/18 text-xs text-white flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/15 text-[13px] text-white flex items-center gap-1.5"
             >
               <Download className="w-3.5 h-3.5" />
-              导出配置 JSON
+              导出 JSON
             </button>
           </div>
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto flex-1 space-y-5">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
           {tab === 'brand' && (
             <>
               {/* 1-Click OEM Brand Presets */}
               <div>
-                <div className="text-xs font-medium text-[#9CA3AF] mb-2.5">
-                  一键演示 OEM 白标换装效果（同时切换品牌标识、3D 主题色与专属产品库）
+                <div className="text-[13px] font-medium text-[#D1D5DB] mb-3">
+                  一键切换 OEM 品牌预设（同步标识、主 CTA 高亮色与专属产品库）
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   {OEM_BRAND_PRESETS.map((preset) => {
                     const active = brand.id === preset.brand.id;
                     return (
                       <button
                         key={preset.brand.id}
                         onClick={() => onApplyPreset(preset.brand.id)}
-                        style={
+                        className={`text-left p-4 rounded-2xl border transition ${
                           active
-                            ? { borderColor: preset.brand.accentColor, backgroundColor: `${preset.brand.accentColor}16` }
-                            : undefined
-                        }
-                        className={`text-left p-3.5 rounded-xl border transition ${
-                          active ? '' : 'bg-[#0F1215] border-white/12 hover:border-white/30'
+                            ? 'bg-white/10 border-white/45'
+                            : 'bg-white/[0.03] border-white/10 hover:border-white/25'
                         }`}
                       >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <BrandMark brand={preset.brand} size={30} />
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <BrandMark brand={preset.brand} size={34} />
                             <div>
-                              <div className="text-sm font-bold text-white">{preset.brand.brandName}</div>
-                              <div style={{ color: preset.brand.accentColor }} className="text-[11px] font-medium">
-                                {preset.brand.brandSub}
-                              </div>
+                              <div className="text-[15px] font-bold text-white">{preset.brand.brandName}</div>
+                              <div className="text-xs text-[#9CA3AF] mt-0.5">{preset.brand.brandSub}</div>
                             </div>
                           </div>
-                          {active && <Check style={{ color: preset.brand.accentColor }} className="w-4 h-4" />}
+                          {active && <Check className="w-4 h-4 text-white shrink-0" />}
                         </div>
-                        <p className="text-[11px] text-[#9CA3AF] mt-2 line-clamp-2">{preset.brand.slogan}</p>
+                        <p className="text-xs text-[#9CA3AF] mt-2.5 line-clamp-2 leading-relaxed">{preset.brand.slogan}</p>
                       </button>
                     );
                   })}
@@ -271,40 +263,40 @@ export function OemAdminModal({
               </div>
 
               {/* Custom Brand Identity Form */}
-              <div className="bg-[#0F1215] border border-white/12 rounded-2xl p-4 space-y-4">
-                <div className="text-sm font-semibold text-white">自定义白标视觉（实时同步工作台、3D 视口、PDF 与手机 H5）</div>
+              <div className="bg-white/[0.03] border border-white/12 rounded-2xl p-5 space-y-5">
+                <div className="text-[15px] font-semibold text-white">自定义白标视觉</div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-[13px]">
                   <div>
-                    <label className="block text-[#9CA3AF] mb-1">品牌主名称</label>
+                    <label className="block text-[#9CA3AF] mb-1.5">品牌主名称</label>
                     <input
                       type="text"
                       value={brand.brandName}
                       onChange={(e) => onUpdateBrand({ id: 'custom-oem', brandName: e.target.value })}
-                      className="w-full h-9 bg-[#090B0E] border border-white/16 rounded-xl px-3 text-white focus:outline-none focus:border-white/40"
+                      className="w-full h-10 bg-[#090B0E] border border-white/15 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="block text-[#9CA3AF] mb-1">副标题 / 业务线</label>
+                    <label className="block text-[#9CA3AF] mb-1.5">副标题 / 业务线</label>
                     <input
                       type="text"
                       value={brand.brandSub}
                       onChange={(e) => onUpdateBrand({ id: 'custom-oem', brandSub: e.target.value })}
-                      className="w-full h-9 bg-[#090B0E] border border-white/16 rounded-xl px-3 text-white focus:outline-none focus:border-white/40"
+                      className="w-full h-10 bg-[#090B0E] border border-white/15 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="block text-[#9CA3AF] mb-1">上传企业 Logo (PNG / SVG)</label>
+                    <label className="block text-[#9CA3AF] mb-1.5">上传企业 Logo (PNG / SVG)</label>
                     <div className="flex items-center gap-2">
-                      <label className="flex-1 h-9 bg-[#090B0E] hover:bg-[#141820] border border-white/16 rounded-xl px-3 flex items-center justify-center gap-1.5 cursor-pointer text-white">
-                        <Upload className="w-3.5 h-3.5" />
+                      <label className="flex-1 h-10 bg-[#090B0E] hover:bg-[#141820] border border-white/15 rounded-xl px-3.5 flex items-center justify-center gap-1.5 cursor-pointer text-sm text-white">
+                        <Upload className="w-4 h-4" />
                         {brand.logoDataUrl ? '更换 Logo' : '选择本地图片'}
                         <input type="file" accept="image/*" onChange={handleLogoUpload} className="hidden" />
                       </label>
                       {brand.logoDataUrl && (
                         <button
                           onClick={() => onUpdateBrand({ logoDataUrl: null })}
-                          className="h-9 px-2.5 rounded-xl bg-red-500/15 text-red-400 border border-red-500/30"
+                          className="h-10 px-3 rounded-xl bg-red-500/15 text-red-400 border border-red-500/30 text-xs"
                         >
                           清除
                         </button>
@@ -313,19 +305,19 @@ export function OemAdminModal({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-[13px]">
                   <div>
-                    <label className="block text-[#9CA3AF] mb-1">品牌 Slogan（显示在 PDF 与 H5 顶部）</label>
+                    <label className="block text-[#9CA3AF] mb-1.5">品牌 Slogan（显示在 PDF 与 H5 顶部）</label>
                     <input
                       type="text"
                       value={brand.slogan}
                       onChange={(e) => onUpdateBrand({ id: 'custom-oem', slogan: e.target.value })}
-                      className="w-full h-9 bg-[#090B0E] border border-white/16 rounded-xl px-3 text-white focus:outline-none focus:border-white/40"
+                      className="w-full h-10 bg-[#090B0E] border border-white/15 rounded-xl px-3.5 text-sm text-white focus:outline-none focus:border-white/40"
                     />
                   </div>
                   <div>
-                    <label className="block text-[#9CA3AF] mb-1">品牌主色调（联动 3D 指向锥与按钮高亮）</label>
-                    <div className="flex items-center gap-2 h-9">
+                    <label className="block text-[#9CA3AF] mb-1.5">品牌主高亮色（仅用于主按钮与品牌标识）</label>
+                    <div className="flex items-center gap-2.5 h-10">
                       {ACCENT_SWATCHES.map((hex) => (
                         <button
                           key={hex}
@@ -639,7 +631,6 @@ export function OemAdminModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

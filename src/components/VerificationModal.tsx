@@ -16,7 +16,8 @@ import {
   X
 } from 'lucide-react';
 import { useMemo, useState, type ChangeEvent } from 'react';
-import { computePointSPLBreakdown, getPillarCoords } from '../engine/acoustics';
+import { ModalShell } from './ModalShell';
+import { computePointSPLBreakdown, getListeningHeightAtX, getPillarCoords, OCTAVE_BANDS_7 } from '../engine/acoustics';
 import { hasUsableMeasuredPolar } from '../engine/polarParser';
 import {
   ALGORITHM_TRANSPARENCY_ITEMS,
@@ -52,6 +53,7 @@ interface VerificationModalProps {
   freq: FreqBand;
   targetSPL: number;
   usePrecisionISM: boolean;
+  coherentPhase?: boolean;
   metrics: AcousticMetrics;
   pinnedCoord: { x: number; z: number } | null;
   benchmarkPoints: BenchmarkPoint[];
@@ -76,6 +78,7 @@ export function VerificationModal({
   freq,
   targetSPL,
   usePrecisionISM,
+  coherentPhase = false,
   metrics,
   pinnedCoord,
   benchmarkPoints,
@@ -94,7 +97,7 @@ export function VerificationModal({
   const [customProbeY, setCustomProbeY] = useState<number | null>(null);
   const [probeZ, setProbeZ] = useState<number>(0);
   const [expandedSpeakerId, setExpandedSpeakerId] = useState<string | null>(null);
-  const probeY = customProbeY ?? Number(room.He.toFixed(2));
+  const probeY = customProbeY ?? Number(getListeningHeightAtX(room, probeX).toFixed(2));
 
   const vvReport = useMemo(() => {
     void vvNonce;
@@ -114,22 +117,21 @@ export function VerificationModal({
         freq,
         pillars,
         usePrecisionISM ? { room, materials } : undefined,
-        { room, materials }
+        { room, materials },
+        coherentPhase
       ),
-    [probeX, probeY, probeZ, speakers, catalog, freq, pillars, usePrecisionISM, room, materials]
+    [probeX, probeY, probeZ, speakers, catalog, freq, pillars, usePrecisionISM, room, materials, coherentPhase]
   );
 
   const benchmarkSummary = useMemo(
-    () => evaluateBenchmarkSuite(benchmarkPoints, room, materials, speakers, catalog, freq, usePrecisionISM),
-    [benchmarkPoints, room, materials, speakers, catalog, freq, usePrecisionISM]
+    () => evaluateBenchmarkSuite(benchmarkPoints, room, materials, speakers, catalog, freq, usePrecisionISM, coherentPhase),
+    [benchmarkPoints, room, materials, speakers, catalog, freq, usePrecisionISM, coherentPhase]
   );
 
   const usedModels = useMemo(() => {
     const ids = new Set(speakers.map((s) => s.modelId));
     return catalog.filter((m) => ids.has(m.id));
   }, [speakers, catalog]);
-
-  if (!open) return null;
 
   const handleLoadStandardProbes = () => {
     onBenchmarkPointsChange(buildStandardProbeGrid(room));
@@ -183,43 +185,38 @@ export function VerificationModal({
       : null;
 
   return (
-    <div className="no-print fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
-      <div className="glass-panel rounded-2xl w-full max-w-5xl border border-white/15 overflow-hidden flex flex-col max-h-[90vh]">
+    <ModalShell open={open} onClose={onClose} panelClassName="max-w-5xl max-h-[90vh]" backdropClassName="no-print p-3 sm:p-4">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-white/12 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div
-              style={{ backgroundColor: `${accent}20`, color: accent, borderColor: `${accent}55` }}
-              className="w-8 h-8 rounded-xl border flex items-center justify-center"
-            >
-              <FlaskConical className="w-4 h-4" />
+        <div className="px-5 sm:px-6 py-4 sm:py-5 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5">
+            <div className="w-10 h-10 rounded-xl bg-white/[0.06] border border-white/14 text-white flex items-center justify-center shrink-0">
+              <FlaskConical className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="text-sm sm:text-base font-bold text-white">声学物理验算与真实性对标中心</h2>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-base sm:text-lg font-bold text-white">声学物理验算与实测对标中心</h2>
                 <span
-                  style={
+                  className={`font-mono-num text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
                     vvReport.allPassed
-                      ? { backgroundColor: `${accent}20`, color: accent, borderColor: `${accent}55` }
-                      : { backgroundColor: 'rgba(239,68,68,0.16)', color: '#F87171', borderColor: 'rgba(239,68,68,0.4)' }
-                  }
-                  className="font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                      ? 'bg-emerald-500/12 text-emerald-300 border-emerald-500/30'
+                      : 'bg-red-500/15 text-red-400 border-red-500/35'
+                  }`}
                 >
                   V&V {vvReport.passCount}/{vvReport.totalCount} PASS
                 </span>
               </div>
-              <p className="text-xs text-[#9CA3AF]">
-                面向专业甲方与声学顾问：公开物理公式、支持当场手算核对、录入实测/EASE 误差对标及导出第三方复核数据包
+              <p className="text-xs sm:text-[13px] text-[#9CA3AF] mt-0.5">
+                公开物理公式 · 当场手算核对 · 实测/EASE 误差对标与第三方复核数据包导出
               </p>
             </div>
           </div>
-          <button onClick={onClose} className="text-[#9CA3AF] hover:text-white p-1.5 rounded-lg hover:bg-white/10">
+          <button onClick={onClose} className="text-[#9CA3AF] hover:text-white p-2 rounded-xl hover:bg-white/10">
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Sub-navigation Tabs */}
-        <div className="px-5 py-2.5 border-b border-white/10 flex flex-wrap items-center gap-1.5 bg-[#0A0D11]">
+        <div className="px-5 sm:px-6 py-3 border-b border-white/10 flex flex-wrap items-center gap-2 bg-[#0A0D11]">
           {(
             [
               { id: 'vv', label: '1. 物理内核自检 (V&V)', icon: ShieldCheck },
@@ -229,7 +226,7 @@ export function VerificationModal({
                 label: `3. 实测 / EASE 对标${benchmarkSummary.filledCount > 0 ? ` (${benchmarkSummary.filledCount}点)` : ''}`,
                 icon: Ruler
               },
-              { id: 'provenance', label: '4. 数据溯源 & EASE复核导出', icon: Database }
+              { id: 'provenance', label: '4. 数据溯源 & 复核导出', icon: Database }
             ] as Array<{ id: VerifyTab; label: string; icon: typeof ShieldCheck }>
           ).map((t) => {
             const Icon = t.icon;
@@ -238,12 +235,13 @@ export function VerificationModal({
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                style={active ? { backgroundColor: accent, color: '#000' } : undefined}
-                className={`px-3 py-1.5 rounded-full text-xs font-medium transition flex items-center gap-1.5 ${
-                  active ? 'font-semibold' : 'bg-[#12161E] text-[#D1D5DB] hover:text-white border border-white/10'
+                className={`px-3.5 py-2 rounded-full text-[13px] font-medium transition flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-white text-black font-semibold'
+                    : 'bg-white/[0.05] text-[#D1D5DB] hover:text-white border border-white/10'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-4 h-4" />
                 {t.label}
               </button>
             );
@@ -251,74 +249,75 @@ export function VerificationModal({
         </div>
 
         {/* Scrollable Content */}
-        <div className="p-5 overflow-y-auto flex-1 space-y-4">
+        <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
           {/* ==================== TAB 1: PHYSICS V&V SELF-TEST ==================== */}
           {tab === 'vv' && (
-            <div className="space-y-4">
-              <div className="rounded-xl bg-[#0D1117] border border-white/12 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-2 text-sm font-bold text-white">
-                    <CheckCircle2 style={{ color: vvReport.allPassed ? accent : '#EF4444' }} className="w-4 h-4" />
+            <div className="space-y-5">
+              <div className="rounded-2xl bg-white/[0.03] border border-white/12 p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-[15px] font-semibold text-white">
+                    <CheckCircle2
+                      className={`w-4 h-4 ${vvReport.allPassed ? 'text-emerald-400' : 'text-red-400'}`}
+                    />
                     <span>
-                      当前浏览器物理求解器已通过 {vvReport.passCount}/{vvReport.totalCount} 项经典声学解析解校验
+                      浏览器求解器已通过 {vvReport.passCount}/{vvReport.totalCount} 项经典声学解析解校验
                     </span>
                   </div>
                   <div className="text-xs text-[#9CA3AF] font-mono-num">
-                    直接调用运行中的 acoustics.ts 核心求解函数 · 本次执行时间：{vvReport.runAt}（耗时 {vvReport.elapsedMs} ms）
+                    直接调用运行中的 acoustics.ts 核心求解函数 · 执行时间 {vvReport.runAt}（{vvReport.elapsedMs} ms）
                   </div>
                 </div>
                 <button
                   onClick={() => {
                     setVvNonce((n) => n + 1);
-                    onNotify('已实时重新运行 6 项声学物理定理自检');
+                    onNotify(`已实时重新运行 ${vvReport.totalCount} 项声学物理定理自检`);
                   }}
-                  style={{ borderColor: `${accent}77`, color: accent, backgroundColor: `${accent}14` }}
-                  className="px-3.5 py-1.5 rounded-full border text-xs font-semibold flex items-center gap-1.5 hover:brightness-110"
+                  style={{ backgroundColor: accent }}
+                  className="px-4 py-2 rounded-full text-black text-[13px] font-semibold flex items-center gap-1.5 hover:brightness-110"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   现场重跑验证
                 </button>
               </div>
 
-              <div className="overflow-x-auto rounded-xl border border-white/12 bg-[#0B0E13]">
-                <table className="w-full text-left border-collapse text-xs">
+              <div className="overflow-x-auto rounded-2xl border border-white/12 bg-[#0B0E13]">
+                <table className="w-full text-left border-collapse text-[13px]">
                   <thead>
-                    <tr className="bg-white/5 text-[#9CA3AF] border-b border-white/10">
-                      <th className="py-2.5 px-3 font-semibold">校验项目与物理定律</th>
-                      <th className="py-2.5 px-3 font-semibold">解析公式 / 测试条件</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">理论解析值</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">求解器实算</th>
-                      <th className="py-2.5 px-3 font-semibold text-right">绝对误差</th>
-                      <th className="py-2.5 px-3 font-semibold text-center">判定</th>
+                    <tr className="bg-white/[0.04] text-[#9CA3AF] border-b border-white/10">
+                      <th className="py-3 px-3.5 font-semibold">校验项目与物理定律</th>
+                      <th className="py-3 px-3.5 font-semibold">解析公式 / 测试条件</th>
+                      <th className="py-3 px-3.5 font-semibold text-right">理论解析值</th>
+                      <th className="py-3 px-3.5 font-semibold text-right">求解器实算</th>
+                      <th className="py-3 px-3.5 font-semibold text-right">绝对误差</th>
+                      <th className="py-3 px-3.5 font-semibold text-center">判定</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/8">
                     {vvReport.checks.map((ck) => (
                       <tr key={ck.id} className="hover:bg-white/[0.02]">
-                        <td className="py-2.5 px-3">
+                        <td className="py-3 px-3.5">
                           <div className="font-semibold text-white">{ck.name}</div>
-                          <div className="text-[11px] text-[#9CA3AF] mt-0.5">{ck.law}</div>
+                          <div className="text-xs text-[#9CA3AF] mt-0.5">{ck.law}</div>
                         </td>
-                        <td className="py-2.5 px-3">
-                          <div className="font-mono-num text-[11px] text-[#D1D5DB]">{ck.formula}</div>
-                          <div className="text-[10px] text-[#6B7280] mt-0.5">{ck.setup}</div>
+                        <td className="py-3 px-3.5">
+                          <div className="font-mono-num text-xs text-[#D1D5DB]">{ck.formula}</div>
+                          <div className="text-[11px] text-[#6B7280] mt-0.5">{ck.setup}</div>
                         </td>
-                        <td className="py-2.5 px-3 text-right font-mono-num text-[#D1D5DB]">{ck.expectedDisplay}</td>
-                        <td className="py-2.5 px-3 text-right font-mono-num font-bold text-white">{ck.actualDisplay}</td>
-                        <td className="py-2.5 px-3 text-right font-mono-num">
-                          <div style={{ color: ck.pass ? accent : '#F87171' }} className="font-semibold">
+                        <td className="py-3 px-3.5 text-right font-mono-num text-[#D1D5DB]">{ck.expectedDisplay}</td>
+                        <td className="py-3 px-3.5 text-right font-mono-num font-bold text-white">{ck.actualDisplay}</td>
+                        <td className="py-3 px-3.5 text-right font-mono-num">
+                          <div className={`font-semibold ${ck.pass ? 'text-emerald-300' : 'text-red-400'}`}>
                             {ck.errorDisplay}
                           </div>
-                          <div className="text-[10px] text-[#6B7280]">限值 {ck.toleranceDisplay}</div>
+                          <div className="text-[11px] text-[#6B7280]">限值 {ck.toleranceDisplay}</div>
                         </td>
-                        <td className="py-2.5 px-3 text-center">
+                        <td className="py-3 px-3.5 text-center">
                           <span
-                            style={
+                            className={`inline-block px-2.5 py-0.5 rounded-full font-mono-num text-[11px] font-bold ${
                               ck.pass
-                                ? { backgroundColor: `${accent}20`, color: accent }
-                                : { backgroundColor: 'rgba(239,68,68,0.18)', color: '#F87171' }
-                            }
-                            className="inline-block px-2 py-0.5 rounded-full font-mono-num text-[10px] font-bold"
+                                ? 'bg-emerald-500/15 text-emerald-300'
+                                : 'bg-red-500/18 text-red-400'
+                            }`}
                           >
                             {ck.pass ? 'PASS' : 'FAIL'}
                           </span>
@@ -501,6 +500,25 @@ export function VerificationModal({
                     </div>
                   </div>
                 </div>
+
+                {/* 7-Octave-Band IEC STI Spectrum at this exact point */}
+                <div className="grid grid-cols-7 gap-1.5 pt-2 border-t border-white/8 text-center font-mono-num text-[10px]">
+                  {OCTAVE_BANDS_7.map((b) => {
+                    const val = breakdown.stiOctave7[b];
+                    const lbl = b >= 1000 ? `${b / 1000}kHz` : `${b}Hz`;
+                    return (
+                      <div key={b} className="bg-black/40 rounded-lg py-1 px-1 border border-white/8">
+                        <div className="text-[9px] text-[#9CA3AF]">{lbl}</div>
+                        <div
+                          style={{ color: val >= 0.6 ? accent : val >= 0.45 ? '#F59E0B' : '#F87171' }}
+                          className="font-semibold mt-0.5"
+                        >
+                          {val.toFixed(2)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
 
               {breakdown.speakers.length === 0 ? (
@@ -550,6 +568,11 @@ export function VerificationModal({
                                   <div className="flex flex-wrap items-center gap-2 text-[#9CA3AF]">
                                     <span>
                                       指向性因数 <strong className="text-white">Q = {sp.directivityQ}</strong>
+                                    </span>
+                                    <span>·</span>
+                                    <span>
+                                      DSP 延时 <strong className="text-white">{sp.dspDelayMs.toFixed(1)} ms</strong> · 总到达{' '}
+                                      <strong className="text-sky-300">{sp.arrivalMs.toFixed(1)} ms</strong>
                                     </span>
                                     <span>·</span>
                                     <span>
@@ -1035,6 +1058,7 @@ export function VerificationModal({
                         freq,
                         targetSPL,
                         usePrecisionISM,
+                        coherentPhase,
                         metrics,
                         format: 'txt'
                       });
@@ -1057,6 +1081,7 @@ export function VerificationModal({
                         freq,
                         targetSPL,
                         usePrecisionISM,
+                        coherentPhase,
                         metrics,
                         format: 'json'
                       });
@@ -1100,7 +1125,6 @@ export function VerificationModal({
             </div>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

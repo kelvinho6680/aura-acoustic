@@ -15,7 +15,11 @@ import {
   computePointSPLBreakdown,
   computeRT60,
   DEFAULT_AMBIENT_NOISE_DB,
-  getPillarCoords
+  evaluateLayout,
+  getListeningHeightAtX,
+  getPillarCoords,
+  getStageCutX,
+  OCTAVE_BANDS_7
 } from './acoustics';
 import { hasUsableMeasuredPolar } from './polarParser';
 
@@ -217,6 +221,41 @@ export function runPhysicsVerificationSuite(
   );
   const stiMonotonic = sampleQuietSoft.sti > sampleQuietHard.sti && sampleQuietSoft.sti > sampleNoisySoft.sti;
 
+  // 9. 7-Octave-Band IEC 60268-16 STI completeness & masking spectrum sanity
+  const bandVals7 = OCTAVE_BANDS_7.map((b) => sampleQuietSoft.stiOctave7[b]);
+  const all7Valid = bandVals7.every((v) => Number.isFinite(v) && v >= 0 && v <= 1);
+  const sti7Min = Math.min(...bandVals7);
+  const sti7Max = Math.max(...bandVals7);
+  const sti7Pass = all7Valid && sti7Max > 0.35 && sampleQuietSoft.stiOctave7[2000] > sampleNoisySoft.stiOctave7[2000];
+
+  // 10. Coherent complex-phasor summation & DSP delay interference @ 1kHz (T = 1.0 ms)
+  const dualInPhase: PlacedSpeaker[] = [
+    { ...singleSp, id: 'vv-c1', x: 0, y: 2, z: -2, pan: 0, tilt: 0, delayMs: 0 },
+    { ...singleSp, id: 'vv-c2', x: 0, y: 2, z: 2, pan: 0, tilt: 0, delayMs: 0 }
+  ];
+  const dualAntiPhase: PlacedSpeaker[] = [
+    { ...singleSp, id: 'vv-c1', x: 0, y: 2, z: -2, pan: 0, tilt: 0, delayMs: 0 },
+    { ...singleSp, id: 'vv-c2', x: 0, y: 2, z: 2, pan: 0, tilt: 0, delayMs: 0.5 }
+  ];
+  const splCohSingle = computePointSPL(4, 2, 0, [dualInPhase[0]], [refModel], '1000', [], undefined, true);
+  const splCohInPhase = computePointSPL(4, 2, 0, dualInPhase, [refModel], '1000', [], undefined, true);
+  const splCohAntiPhase = computePointSPL(4, 2, 0, dualAntiPhase, [refModel], '1000', [], undefined, true);
+  const actualCohGain = splCohInPhase - splCohSingle;
+  const expectedCohGain = 20 * Math.log10(2); // +6.0206 dB
+  const cohErr = Math.abs(actualCohGain - expectedCohGain);
+  const cancelDrop = splCohInPhase - splCohAntiPhase;
+  const cohPass = cohErr <= 0.02 && cancelDrop > 20;
+
+  // 11. Raked audience seating elevation & 4-zone audience statistics
+  const rakedRoom: RoomConfig = { ...testRoom, seatingRakeDeg: 10 };
+  const stageCut = getStageCutX(rakedRoom);
+  const yStage = getListeningHeightAtX(rakedRoom, stageCut - 0.5);
+  const yRearTest = getListeningHeightAtX(rakedRoom, stageCut + 5.0);
+  const expectedRearY = rakedRoom.He + 5.0 * Math.tan((10 * Math.PI) / 180);
+  const rakeErr = Math.abs(yStage - rakedRoom.He) + Math.abs(yRearTest - expectedRearY);
+  const rakedEval = evaluateLayout(rakedRoom, [roomSp], [refModel], '1000', 86, true, softMat, true, { gw: 32, gh: 24 });
+  const rakedPass = rakeErr <= 0.005 && rakedEval.zones.length === 4 && rakedEval.zones.every((z) => z.avgSPL > 40);
+
   const checks: PhysicsVerificationCheck[] = [
     {
       id: 'inv-square',
@@ -313,6 +352,42 @@ export function runPhysicsVerificationSuite(
       errorDisplay: `噪声降 -${(sampleQuietSoft.sti - sampleNoisySoft.sti).toFixed(2)}`,
       toleranceDisplay: '单调收敛',
       pass: stiMonotonic
+    },
+    {
+      id: 'sti-7band-iec',
+      name: 'IEC 60268-16 七倍频带掩蔽 STI',
+      law: '125Hz–8kHz 全 7 频带 × 14 调制频率 (98 指标)，含上行掩蔽与听阈修正',
+      setup: '吸声安静(35dBA) vs 强底噪(75dBA) 2kHz 主语音带对比',
+      formula: 'STI = Σ α_k·MTI_k - Σ β_k·√(MTI_k·MTI_{k+1})',
+      expectedDisplay: '7 频带有效 ∈ [0,1]',
+      actualDisplay: `范围 ${sti7Min.toFixed(2)}–${sti7Max.toFixed(2)} (2k: ${sampleQuietSoft.stiOctave7[2000].toFixed(2)})`,
+      errorDisplay: `2kHz降 -${(sampleQuietSoft.stiOctave7[2000] - sampleNoisySoft.stiOctave7[2000]).toFixed(2)}`,
+      toleranceDisplay: '全带收敛',
+      pass: sti7Pass
+    },
+    {
+      id: 'coherent-phase-dsp',
+      name: '复数相干叠加与 DSP 延时干涉',
+      law: '1kHz 同相双声源 +6.02 dB；延时 0.5 ms (半周期 π) 反相抵消',
+      setup: '等距双声源对比 delay=0ms 同相 vs delay=0.5ms 反相 @ 1kHz',
+      formula: 'ΔL_in = +20·log10(2) = +6.021 dB; ΔL_anti < -20 dB',
+      expectedDisplay: `+${expectedCohGain.toFixed(3)} dB / 抵消 >20 dB`,
+      actualDisplay: `+${actualCohGain.toFixed(3)} dB / 降 -${cancelDrop.toFixed(1)} dB`,
+      errorDisplay: `${cohErr.toFixed(4)} dB`,
+      toleranceDisplay: '≤ 0.02 dB',
+      pass: cohPass
+    },
+    {
+      id: 'raked-seating-geom',
+      name: '阶梯听众席坡度曲面与 4 分区统计',
+      law: '舞台区保持 He 水平，听众区按 Δx·tan(θ) 抬升并输出前/中/后/侧翼分区指标',
+      setup: '10° 坡度阶梯厅：舞台基准与舞台后 5.0 m 处听音耳高校验 + 4 分区求解',
+      formula: `y(x) = He + (x - x_stage)·tan(10°) = ${expectedRearY.toFixed(3)} m`,
+      expectedDisplay: `${expectedRearY.toFixed(3)} m · 4 分区`,
+      actualDisplay: `${yRearTest.toFixed(3)} m · ${rakedEval.zones.length} 分区`,
+      errorDisplay: `${rakeErr.toFixed(4)} m`,
+      toleranceDisplay: '≤ 0.005 m',
+      pass: rakedPass
     }
   ];
 
@@ -350,14 +425,22 @@ export const BENCHMARK_SOURCE_LABELS: Record<BenchmarkSourceType, string> = {
 };
 
 export function buildStandardProbeGrid(room: RoomConfig): BenchmarkPoint[] {
-  const { L, W, He } = room;
-  const y = Number(He.toFixed(2));
+  const { L, W } = room;
+  const pt = (id: string, label: string, x: number, z: number): BenchmarkPoint => ({
+    id,
+    label,
+    x: Number(x.toFixed(2)),
+    y: Number(getListeningHeightAtX(room, x).toFixed(2)),
+    z: Number(z.toFixed(2)),
+    measuredSPL: null,
+    source: 'spl_meter'
+  });
   return [
-    { id: 'bp-front', label: 'P1 前排中轴', x: Number((-L * 0.25).toFixed(2)), y, z: 0, measuredSPL: null, source: 'spl_meter' },
-    { id: 'bp-mid', label: 'P2 听众区中心', x: 0, y, z: 0, measuredSPL: null, source: 'spl_meter' },
-    { id: 'bp-rear', label: 'P3 后排中轴', x: Number((L * 0.34).toFixed(2)), y, z: 0, measuredSPL: null, source: 'spl_meter' },
-    { id: 'bp-left', label: 'P4 中后排左侧', x: Number((L * 0.16).toFixed(2)), y, z: Number((-W * 0.34).toFixed(2)), measuredSPL: null, source: 'spl_meter' },
-    { id: 'bp-right', label: 'P5 中后排右侧', x: Number((L * 0.16).toFixed(2)), y, z: Number((W * 0.34).toFixed(2)), measuredSPL: null, source: 'spl_meter' }
+    pt('bp-front', 'P1 前排中轴', -L * 0.25, 0),
+    pt('bp-mid', 'P2 听众区中心', 0, 0),
+    pt('bp-rear', 'P3 后排中轴', L * 0.34, 0),
+    pt('bp-left', 'P4 中后排左侧', L * 0.16, -W * 0.34),
+    pt('bp-right', 'P5 中后排右侧', L * 0.16, W * 0.34)
   ];
 }
 
@@ -394,14 +477,15 @@ export function evaluateBenchmarkSuite(
   speakers: PlacedSpeaker[],
   catalog: SpeakerModel[],
   freq: FreqBand,
-  usePrecisionISM: boolean
+  usePrecisionISM: boolean,
+  coherentPhase = false
 ): BenchmarkSummary {
   const pillars = getPillarCoords(room);
   const ismContext = usePrecisionISM ? { room, materials } : undefined;
 
   const rawEvaluations = points.map((pt) => {
     const sim = Number(
-      computePointSPL(pt.x, pt.y, pt.z, speakers, catalog, freq, pillars, ismContext).toFixed(2)
+      computePointSPL(pt.x, pt.y, pt.z, speakers, catalog, freq, pillars, ismContext, coherentPhase).toFixed(2)
     );
     const hasMeas = pt.measuredSPL !== null && Number.isFinite(pt.measuredSPL);
     const err = hasMeas ? Number((sim - (pt.measuredSPL as number)).toFixed(2)) : null;
@@ -605,10 +689,11 @@ export function downloadEaseCrossCheckPackage(params: {
   freq: FreqBand;
   targetSPL: number;
   usePrecisionISM: boolean;
+  coherentPhase?: boolean;
   metrics: AcousticMetrics;
   format: 'txt' | 'json';
 }): void {
-  const { projectName, room, materials, speakers, catalog, freq, targetSPL, usePrecisionISM, metrics, format } = params;
+  const { projectName, room, materials, speakers, catalog, freq, targetSPL, usePrecisionISM, coherentPhase = false, metrics, format } = params;
   const mCeil = MATERIAL_CATALOG.ceiling.find((m) => m.id === materials.ceiling) || MATERIAL_CATALOG.ceiling[0];
   const mWall = MATERIAL_CATALOG.wall.find((m) => m.id === materials.wall) || MATERIAL_CATALOG.wall[0];
   const mFloor = MATERIAL_CATALOG.floor.find((m) => m.id === materials.floor) || MATERIAL_CATALOG.floor[0];
@@ -626,7 +711,8 @@ export function downloadEaseCrossCheckPackage(params: {
       pillars,
       room,
       materials,
-      usePrecisionISM
+      usePrecisionISM,
+      coherentPhase
     );
     return {
       label: p.label,
@@ -634,14 +720,14 @@ export function downloadEaseCrossCheckPackage(params: {
       y: p.y,
       z: p.z,
       auraSPL_1kHz: Number(sample1k.totalSPL.toFixed(2)),
-      auraSPL_4kHz: Number(computePointSPL(p.x, p.y, p.z, speakers, catalog, '4000', pillars, ismContext).toFixed(2)),
+      auraSPL_4kHz: Number(computePointSPL(p.x, p.y, p.z, speakers, catalog, '4000', pillars, ismContext, coherentPhase).toFixed(2)),
       auraDR_1kHz_dB: sample1k.drRatioDb,
       auraSTI_1kHz: Number(sample1k.sti.toFixed(3))
     };
   });
 
   const payload = {
-    schema: 'AURA-ACOUSTIC-CROSSCHECK-V2',
+    schema: 'AURA-ACOUSTIC-CROSSCHECK-V3',
     exportedAt: new Date().toISOString(),
     projectName,
     coordinateSystem: {
@@ -656,13 +742,16 @@ export function downloadEaseCrossCheckPackage(params: {
       activeFreqBand: freq,
       targetSPL_dB: targetSPL,
       ambientNoise_dBA: ambientNoiseDb,
-      phaseMode: 'Incoherent energy summation (no comb-filtering/phase)'
+      phaseMode: coherentPhase
+        ? 'Coherent complex-phasor summation (includes DSP delay & comb-filtering)'
+        : 'Incoherent energy summation (no comb-filtering/phase)'
     },
     room: {
       length_m: room.L,
       width_m: room.W,
       height_m: room.H,
       earHeight_m: room.He,
+      seatingRakeDeg: room.seatingRakeDeg ?? 0,
       ambientNoise_dBA: ambientNoiseDb,
       volume_m3: Number((room.L * room.W * room.H).toFixed(2)),
       pillars
@@ -682,6 +771,7 @@ export function downloadEaseCrossCheckPackage(params: {
         position_m: { x: sp.x, y: sp.y, z: sp.z },
         aiming_deg: { pan: sp.pan, tilt: sp.tilt },
         inputGain_dB: sp.gain,
+        dspDelay_ms: sp.delayMs ?? 0,
         nominalSpec: m
           ? {
               sensitivity_1W1m: m.sensitivity,
@@ -714,7 +804,9 @@ export function downloadEaseCrossCheckPackage(params: {
         '4000Hz': Number(metrics.rt60[4000].toFixed(3))
       },
       drRatio_dB: metrics.drRatioDb,
-      sti_estimated: Number(metrics.sti.toFixed(3))
+      sti_estimated: Number(metrics.sti.toFixed(3)),
+      stiOctave7: metrics.stiOctave7,
+      zones: metrics.zones
     },
     referenceProbePoints: probes
   };
@@ -800,15 +892,15 @@ export interface AlgorithmTransparencyItem {
 
 export const ALGORITHM_TRANSPARENCY_ITEMS: AlgorithmTransparencyItem[] = [
   {
-    module: '直达声压与距离衰减',
-    formula: 'L_d = L_ref - 20·log10(r) - α_air·r - D(θ_H, θ_V) - L_shadow',
-    scope: '96×64 听音面网格实时物理求解，支持导入双平面 H/V 实测极坐标插值',
-    limitation: '多只音箱采用非相干能量叠加，不含相位干涉、梳状滤波与线阵耦合'
+    module: '直达声、DSP 延时与可选相干叠加',
+    formula: 'L_d = L_ref - 20·log10(r) - α_air·r - D(θ_H, θ_V) - L_shadow；开启相干模式时按 φ = -2πf·(r/c + τ_DSP) 复数矢量合成',
+    scope: '96×64 听音曲面实时求解，支持双平面 H/V 极坐标、单箱 DSP 延时对齐 (0–60ms) 及梳状滤波演示',
+    limitation: '相干模式按单中心频率评估稳态相位干涉，未做宽带 1/3 倍频程多频平均与线阵近场耦合'
   },
   {
     module: '指向性一阶反射 (ISM)',
-    formula: '6 面长方体精确镜面发射向量 → 评估音箱 Pan/Tilt 与实测 H/V 指向性 D(θ_H, θ_V) + (1 - α) 反射衰减，按 50 ms 区分早期有用反射与迟到反射',
-    scope: '真实响应音箱摆位、指向角朝向和墙/顶/地装修材质对局部反射声与清晰度的影响',
+    formula: '6 面长方体精确镜面发射向量 → 评估音箱 Pan/Tilt 与实测 H/V 指向性 D(θ_H, θ_V) + (1 - α) 反射衰减，按相对首达声 50 ms 区分早/迟反射',
+    scope: '真实响应音箱摆位、指向角朝向、Haas 延时与墙/顶/地装修材质对局部反射声与清晰度的影响',
     limitation: '一阶离散镜像反射，未包含二阶及以上几何追踪或不规则曲面散射'
   },
   {
@@ -818,10 +910,16 @@ export const ALGORITHM_TRANSPARENCY_ITEMS: AlgorithmTransparencyItem[] = [
     limitation: '基于长方体均匀扩散统计假设，未考虑耦合空间或局部强吸声非对称扩散'
   },
   {
-    module: '逐点语言清晰度 (STI)',
-    formula: 'IEC 60268-16 Schroeder 14 调制频率 MTF(F)（0.63–12.5 Hz），联立逐点早期有用声、晚期混响尾能、艾润 RT60 与可调环境本底噪声 (dBA)',
-    scope: '逐格生成 3D STI 清晰度热力图，直观定位混响模糊区与高底噪失真区',
-    limitation: '当前按选定分析频段执行单频带 14 调制频率 MTF，未展开 7 倍频带掩蔽加权'
+    module: '完整 7 倍频带 IEC 60268-16 STI',
+    formula: '125Hz–8kHz 共 7 倍频带 × 14 调制频率 (98 指标)，联立 ISO 9613-1 空气吸收、IEC Table A.5 上行听觉掩蔽、Table A.4 听阈与男声 α/β 冗余加权',
+    scope: '逐格生成 3D STI 清晰度热力图与 7 频带清晰度谱，精准反映本底噪声与频域混响差异',
+    limitation: '语音长时谱与 NC 本底噪声采用标准 IEC/ANSI 典型频谱模板，未支持自定义实测 1/1 倍频程底噪曲线'
+  },
+  {
+    module: '阶梯听众席地形与 4 分区独立遥测',
+    formula: '听众区地面按 Δx·tan(θ_rake) 逐排抬升，自动统计前排 / 中区 / 后排 / 侧翼 4 个独立听音区 SPL、均匀度与 STI',
+    scope: '3D 阶梯看台、曲面热力图与物理求解面完全一致，辅助报告厅与阶梯教室后排覆盖优化',
+    limitation: '暂按连续直坡阶梯建模，未包含二层楼座 (Balcony) 挑台遮挡几何'
   },
   {
     module: '实测对标去偏误差分析',

@@ -1,5 +1,6 @@
-import { Copy, Cpu, FileSpreadsheet, FlaskConical, ShieldCheck, Smartphone, Trash2, X } from 'lucide-react';
-import { buildClientVerdict } from '../engine/acoustics';
+import { Activity, ChevronRight, Clock, Copy, Cpu, FlaskConical, ShieldCheck, Sliders, Trash2, Waves, X, Zap } from 'lucide-react';
+import { useState } from 'react';
+import { buildClientVerdict, OCTAVE_BANDS_7 } from '../engine/acoustics';
 import { formatCurrency, type BomCalculationResult } from '../engine/bomEngine';
 import { GB_STANDARDS } from '../engine/gbStandards';
 import type {
@@ -20,6 +21,7 @@ interface RightTelemetryProps {
   compliance: GbComplianceReport;
   gbStandardId: GbStandardId;
   usePrecisionISM: boolean;
+  coherentPhase: boolean;
   activeSpeakerCount: number;
   selectedSpeaker: PlacedSpeaker | null;
   selectedModel: SpeakerModel | null;
@@ -27,12 +29,12 @@ interface RightTelemetryProps {
   bom: BomCalculationResult;
   onGbStandardChange: (id: GbStandardId) => void;
   onTogglePrecisionISM: () => void;
+  onToggleCoherentPhase: () => void;
+  onAutoAlignDelays: () => void;
   onUpdateSpeaker: (id: string, patch: Partial<PlacedSpeaker>) => void;
   onDeselect: () => void;
   onDuplicateSpeaker: (id: string) => void;
   onDeleteSpeaker: (id: string) => void;
-  onOpenBom: () => void;
-  onOpenH5: () => void;
   onOpenVerify: () => void;
 }
 
@@ -44,6 +46,7 @@ export function RightTelemetry({
   compliance,
   gbStandardId,
   usePrecisionISM,
+  coherentPhase,
   activeSpeakerCount,
   selectedSpeaker,
   selectedModel,
@@ -51,61 +54,67 @@ export function RightTelemetry({
   bom,
   onGbStandardChange,
   onTogglePrecisionISM,
+  onToggleCoherentPhase,
+  onAutoAlignDelays,
   onUpdateSpeaker,
   onDeselect,
   onDuplicateSpeaker,
   onDeleteSpeaker,
-  onOpenBom,
-  onOpenH5,
   onOpenVerify
 }: RightTelemetryProps) {
+  const [mobileOpen, setMobileOpen] = useState(false);
   const accent = brand.accentColor;
+
   const dispRT = freq === '250' ? metrics.rt60[250] : freq === '4000' ? metrics.rt60[4000] : metrics.rt60[1000];
   const verdict = buildClientVerdict(metrics, targetSPL, activeSpeakerCount);
-
   const freqLabel = freq === 'A' ? 'A计权' : freq === '1000' ? '1kHz' : freq === '4000' ? '4kHz' : '250Hz';
 
+  // Restrained semantic status colors (only small indicator dots & pass/warn tags)
+  const PASS_COLOR = '#10B981';
+  const WARN_COLOR = '#F59E0B';
+  const ALERT_COLOR = '#EF4444';
+
   const stiLabel = !activeSpeakerCount ? '' : metrics.sti >= 0.65 ? '优' : metrics.sti >= 0.5 ? '良' : '弱';
-  const stiColor = metrics.sti >= 0.65 ? accent : metrics.sti >= 0.5 ? '#F59E0B' : '#EF4444';
+  const stiColor = metrics.sti >= 0.65 ? PASS_COLOR : metrics.sti >= 0.5 ? WARN_COLOR : ALERT_COLOR;
 
-  const dotSpl = Math.abs(metrics.avgSPL - targetSPL) <= 2.5 ? accent : '#F59E0B';
-  const dotUni = metrics.uniformity <= 2.5 ? accent : metrics.uniformity <= 4.0 ? '#F59E0B' : '#EF4444';
-  const dotRt = dispRT <= 1.0 ? accent : dispRT <= 1.4 ? '#F59E0B' : '#EF4444';
-  const dotSti = metrics.sti >= 0.6 ? accent : metrics.sti >= 0.45 ? '#F59E0B' : '#EF4444';
+  const dotSpl = Math.abs(metrics.avgSPL - targetSPL) <= 2.5 ? PASS_COLOR : WARN_COLOR;
+  const dotUni = metrics.uniformity <= 2.5 ? PASS_COLOR : metrics.uniformity <= 4.0 ? WARN_COLOR : ALERT_COLOR;
+  const dotRt = dispRT <= 1.0 ? PASS_COLOR : dispRT <= 1.4 ? WARN_COLOR : ALERT_COLOR;
+  const dotSti = metrics.sti >= 0.6 ? PASS_COLOR : metrics.sti >= 0.45 ? WARN_COLOR : ALERT_COLOR;
 
-  const gbBadgeStyle = compliance.allPassed
-    ? { backgroundColor: `${accent}20`, color: accent, borderColor: `${accent}55` }
-    : { backgroundColor: 'rgba(245,158,11,0.16)', color: '#F59E0B', borderColor: 'rgba(245,158,11,0.45)' };
-
-  return (
-    <aside className="no-print fixed top-[68px] right-3 bottom-[112px] w-[316px] z-30 hidden md:flex flex-col gap-2.5 pointer-events-none">
+  const telemetryCards = (
+    <>
       {/* Top: Real-time Acoustic Telemetry HUD */}
       <div className="glass-panel rounded-2xl p-3.5 pointer-events-auto space-y-2.5 shrink-0">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <span style={{ backgroundColor: accent }} className="w-2 h-2 rounded-full" />
+            <span
+              style={{ backgroundColor: accent, boxShadow: `0 0 8px ${accent}` }}
+              className="w-2 h-2 rounded-full"
+            />
             <span className="text-[14px] font-semibold tracking-wide text-white">实时声学遥测</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span
-              style={{ backgroundColor: `${accent}18`, color: accent, borderColor: `${accent}44` }}
-              className="font-mono-num text-[11px] px-2 py-0.5 rounded-full border"
-            >
-              {freqLabel}
-            </span>
-          </div>
+          <span
+            style={{ color: accent, borderColor: `${accent}45`, backgroundColor: `${accent}14` }}
+            className="font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-full border"
+          >
+            {freqLabel}
+          </span>
         </div>
 
-        {/* GB/T 28049 Standard Verification + ISM Precision Engine Strip */}
-        <div className="bg-[#0B0E12] border border-white/12 rounded-xl p-2 space-y-2">
+        {/* GB/T 28049 Standard Verification + Clear Engine Mode Switcher & Physics Verify CTA */}
+        <div className="bg-white/[0.03] border border-white/12 rounded-xl p-2.5 space-y-2.5">
           <div className="flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-1 min-w-0">
-              <ShieldCheck style={{ color: compliance.allPassed ? accent : '#F59E0B' }} className="w-3.5 h-3.5 shrink-0" />
+            <div className="flex items-center gap-1.5 min-w-0">
+              <ShieldCheck
+                style={{ color: compliance.allPassed ? PASS_COLOR : WARN_COLOR }}
+                className="w-4 h-4 shrink-0"
+              />
               <select
                 value={gbStandardId}
                 onChange={(e) => onGbStandardChange(e.target.value as GbStandardId)}
                 aria-label="选择国家扩声标准"
-                className="bg-transparent text-[11px] font-semibold text-white focus:outline-none cursor-pointer truncate"
+                className="bg-transparent text-xs font-semibold text-white focus:outline-none cursor-pointer truncate"
               >
                 {GB_STANDARDS.map((s) => (
                   <option key={s.id} value={s.id} className="bg-[#0B0D0F] text-white">
@@ -114,43 +123,111 @@ export function RightTelemetry({
                 ))}
               </select>
             </div>
-            <span style={gbBadgeStyle} className="font-mono-num text-[10px] font-bold px-2 py-0.5 rounded-full border shrink-0">
+            <span
+              className={`font-mono-num text-[11px] font-semibold px-2 py-0.5 rounded-full border shrink-0 ${
+                compliance.allPassed
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                  : 'bg-amber-500/15 text-amber-300 border-amber-500/35'
+              }`}
+            >
               {compliance.passCount}/{compliance.totalCount} 达标
             </span>
           </div>
 
-          <div className="flex items-center justify-between gap-1.5 pt-1.5 border-t border-white/8 text-[10px]">
-            <button
-              onClick={onTogglePrecisionISM}
-              style={
-                usePrecisionISM
-                  ? { color: accent, borderColor: `${accent}55`, backgroundColor: `${accent}14` }
-                  : undefined
-              }
-              className={`px-2 py-0.5 rounded-full border flex items-center gap-1 transition ${
-                usePrecisionISM ? 'font-semibold' : 'border-white/15 text-[#9CA3AF] hover:text-white'
-              }`}
-              title="切换 6 面指向性一阶镜像源 (ISM) + 稳态扩散混响精算引擎"
+          {/* Explicit 2-Way Computation Engine Toggle */}
+          <div className="pt-2 border-t border-white/10 space-y-1.5">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-[#9CA3AF]">声场计算引擎</span>
+              <span className="text-[10px] text-[#6B7280]">点击切换模式</span>
+            </div>
+            <div
+              role="group"
+              aria-label="切换声场计算引擎"
+              className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0B0E12] border border-white/12"
             >
-              <Cpu className="w-3 h-3" />
-              {usePrecisionISM ? 'ISM 反射+扩散精算' : '直达声极速模式'}
-            </button>
-            <button
-              onClick={onOpenVerify}
-              className="px-2 py-0.5 rounded-full bg-white/8 hover:bg-white/16 text-[#D1D5DB] hover:text-white flex items-center gap-1 transition"
-              title="打开物理自检、白盒单点手算与实测对标中心"
-            >
-              <FlaskConical className="w-3 h-3" style={{ color: accent }} />
-              <span>真伪验算</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (usePrecisionISM) onTogglePrecisionISM();
+                }}
+                style={
+                  !usePrecisionISM
+                    ? { backgroundColor: `${accent}22`, borderColor: `${accent}70`, color: accent }
+                    : undefined
+                }
+                className={`h-8 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  !usePrecisionISM
+                    ? 'shadow-sm'
+                    : 'border-transparent text-[#8B929E] hover:text-white hover:bg-white/[0.04]'
+                }`}
+              >
+                <Zap className="w-3.5 h-3.5 shrink-0" />
+                <span>直达声极速</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!usePrecisionISM) onTogglePrecisionISM();
+                }}
+                style={
+                  usePrecisionISM
+                    ? { backgroundColor: `${accent}22`, borderColor: `${accent}70`, color: accent }
+                    : undefined
+                }
+                className={`h-8 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  usePrecisionISM
+                    ? 'shadow-sm'
+                    : 'border-transparent text-[#8B929E] hover:text-white hover:bg-white/[0.04]'
+                }`}
+              >
+                <Cpu className="w-3.5 h-3.5 shrink-0" />
+                <span>ISM 反射精算</span>
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <span className="text-[11px] text-[#9CA3AF]">多箱波场叠加</span>
+              <button
+                type="button"
+                onClick={onToggleCoherentPhase}
+                style={
+                  coherentPhase
+                    ? { backgroundColor: `${accent}20`, borderColor: `${accent}66`, color: accent }
+                    : undefined
+                }
+                className={`px-2.5 py-0.5 rounded-full border text-[11px] font-medium flex items-center gap-1 transition cursor-pointer ${
+                  coherentPhase
+                    ? ''
+                    : 'bg-white/[0.04] border-white/14 text-[#D1D5DB] hover:text-white hover:border-white/28'
+                }`}
+                title="开启复数相干相位叠加（含 DSP 延时与梳状滤波干涉）；关闭为非相干能量叠加"
+              >
+                <Waves className="w-3 h-3 shrink-0" />
+                <span>{coherentPhase ? '相干相位 (含梳状)' : '非相干能量叠加'}</span>
+              </button>
+            </div>
           </div>
+
+          {/* Clear Full-Width Tactile Physics Verification Center Button */}
+          <button
+            type="button"
+            onClick={onOpenVerify}
+            className="w-full h-9 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/16 hover:border-white/30 text-xs font-semibold text-white flex items-center justify-between transition group cursor-pointer"
+            title="打开物理内核自检、白盒单点手算与实测/EASE对标中心"
+          >
+            <span className="flex items-center gap-2">
+              <FlaskConical style={{ color: accent }} className="w-4 h-4 shrink-0" />
+              <span>物理验算与实测对标</span>
+            </span>
+            <ChevronRight className="w-4 h-4 text-[#9CA3AF] group-hover:text-white group-hover:translate-x-0.5 transition-all shrink-0" />
+          </button>
         </div>
 
         <div className="grid grid-cols-2 gap-2">
-          <div className="bg-[#0F1215] border border-white/10 rounded-xl p-2">
+          <div className="bg-white/[0.03] border border-white/8 rounded-xl p-2.5">
             <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
               <span>平均声压</span>
-              <span style={{ backgroundColor: dotSpl }} className="w-2 h-2 rounded-full" />
+              <span style={{ backgroundColor: dotSpl }} className="w-1.5 h-1.5 rounded-full" />
             </div>
             <div className="mt-1 flex items-baseline gap-1">
               <span className="font-mono-num text-xl font-bold text-white leading-none">
@@ -160,10 +237,10 @@ export function RightTelemetry({
             </div>
           </div>
 
-          <div className="bg-[#0F1215] border border-white/10 rounded-xl p-2">
+          <div className="bg-white/[0.03] border border-white/8 rounded-xl p-2.5">
             <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
               <span>覆盖均匀度</span>
-              <span style={{ backgroundColor: dotUni }} className="w-2 h-2 rounded-full" />
+              <span style={{ backgroundColor: dotUni }} className="w-1.5 h-1.5 rounded-full" />
             </div>
             <div className="mt-1 flex items-baseline gap-1">
               <span className="font-mono-num text-xl font-bold text-white leading-none">
@@ -173,10 +250,10 @@ export function RightTelemetry({
             </div>
           </div>
 
-          <div className="bg-[#0F1215] border border-white/10 rounded-xl p-2">
+          <div className="bg-white/[0.03] border border-white/8 rounded-xl p-2.5">
             <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
               <span>混响 RT60</span>
-              <span style={{ backgroundColor: dotRt }} className="w-2 h-2 rounded-full" />
+              <span style={{ backgroundColor: dotRt }} className="w-1.5 h-1.5 rounded-full" />
             </div>
             <div className="mt-1 flex items-baseline gap-1">
               <span className="font-mono-num text-xl font-bold text-white leading-none">{dispRT.toFixed(2)}</span>
@@ -184,10 +261,10 @@ export function RightTelemetry({
             </div>
           </div>
 
-          <div className="bg-[#0F1215] border border-white/10 rounded-xl p-2">
+          <div className="bg-white/[0.03] border border-white/8 rounded-xl p-2.5">
             <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
               <span>清晰度 STI</span>
-              <span style={{ backgroundColor: dotSti }} className="w-2 h-2 rounded-full" />
+              <span style={{ backgroundColor: dotSti }} className="w-1.5 h-1.5 rounded-full" />
             </div>
             <div className="mt-1 flex items-baseline gap-1.5">
               <span className="font-mono-num text-xl font-bold text-white leading-none">
@@ -202,44 +279,47 @@ export function RightTelemetry({
 
         {/* Coverage Bar */}
         <div>
-          <div className="flex justify-between text-[11px] mb-1">
+          <div className="flex justify-between text-[11px] mb-1.5">
             <span className="text-[#9CA3AF]">±3dB 黄金听音区占比</span>
-            <span style={{ color: accent }} className="font-mono-num font-semibold">
+            <span className="font-mono-num font-semibold text-white">
               {activeSpeakerCount ? `${metrics.coveragePct.toFixed(1)}%` : '0%'}
             </span>
           </div>
-          <div className="h-1.5 w-full bg-[#14171B] rounded-full overflow-hidden">
+          <div className="h-1.5 w-full bg-white/10 rounded-full overflow-hidden">
             <div
-              style={{ width: `${activeSpeakerCount ? metrics.coveragePct : 0}%`, backgroundColor: accent }}
+              style={{
+                width: `${activeSpeakerCount ? metrics.coveragePct : 0}%`,
+                backgroundColor: accent
+              }}
               className="h-full rounded-full transition-all duration-200"
             />
           </div>
         </div>
 
         {/* 3-Band RT60 Mini Bar Chart */}
-        <div className="pt-1.5 border-t border-white/10">
-          <div className="grid grid-cols-3 gap-2 items-end h-11 bg-[#0F1215] rounded-xl p-1.5 border border-white/10">
+        <div className="pt-1.5 border-t border-white/8">
+          <div className="grid grid-cols-3 gap-2 items-end h-11 bg-white/[0.03] rounded-xl p-1.5 border border-white/8">
             {(
               [
-                { band: 250 as const, label: '250', op: 0.6 },
-                { band: 1000 as const, label: '1k', op: 1.0 },
-                { band: 4000 as const, label: '4k', op: 0.45 }
+                { band: 250 as const, label: '250', op: 0.5 },
+                { band: 1000 as const, label: '1k', op: 0.9 },
+                { band: 4000 as const, label: '4k', op: 0.4 }
               ]
             ).map((b) => (
               <div key={b.band} className="flex flex-col items-center h-full justify-end">
-                <div className="w-full bg-[#181C20] rounded-sm h-4 flex items-end overflow-hidden">
+                <div className="w-full bg-white/8 rounded-sm h-4 flex items-end overflow-hidden">
                   <div
                     style={{
                       height: `${Math.min(100, (metrics.rt60[b.band] / 2.0) * 100)}%`,
-                      backgroundColor: accent,
-                      opacity: b.op
+                      backgroundColor: b.band === 1000 ? accent : '#FFFFFF',
+                      opacity: b.band === 1000 ? 0.92 : b.op
                     }}
                     className="w-full transition-all duration-200"
                   />
                 </div>
                 <div className="flex justify-between w-full font-mono-num text-[10px] mt-0.5 px-0.5">
                   <span className="text-[#6B7280]">{b.label}</span>
-                  <span className="text-white">{metrics.rt60[b.band].toFixed(2)}</span>
+                  <span className="text-[#E5E7EB]">{metrics.rt60[b.band].toFixed(2)}</span>
                 </div>
               </div>
             ))}
@@ -247,78 +327,121 @@ export function RightTelemetry({
         </div>
       </div>
 
-      {/* Bottom: Context Property Inspector OR Live Sales Quoting Overview */}
+      {/* Bottom: Context Property Inspector OR Calm Overview (no duplicate TopBar CTAs) */}
       <div className="glass-panel rounded-2xl p-3.5 pointer-events-auto overflow-y-auto flex-1 min-h-0">
         {!selectedSpeaker || !selectedModel || ghostMode ? (
           <div className="space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-[14px] font-semibold text-white">实时配单与签单概览</span>
-              <span className="font-mono-num text-[10px] text-[#9CA3AF]">导入极坐标 {compliance.measuredDataCoverage}</span>
+              <span className="text-[13px] font-semibold text-white">当前方案概览</span>
+              <span className="font-mono-num text-[11px] text-[#9CA3AF]">极坐标 {compliance.measuredDataCoverage}</span>
             </div>
 
-            <div
-              style={{ borderColor: `${accent}44`, backgroundColor: `${accent}0d` }}
-              className="rounded-xl p-3 border space-y-1.5"
-            >
+            <div className="rounded-xl p-3 bg-white/[0.04] border border-white/10 space-y-1">
               <div className="flex items-baseline justify-between">
-                <span className="text-xs text-[#D1D5DB]">自动配单预估总价</span>
+                <span className="text-xs text-[#9CA3AF]">预估总预算</span>
                 <span style={{ color: accent }} className="font-mono-num text-xl font-bold">
                   {formatCurrency(bom.grandTotal)}
                 </span>
               </div>
-              <div className="flex justify-between text-[11px] text-[#9CA3AF]">
-                <span>含音箱 / 功放 / DSP / 辅材及调试</span>
-                <span className="font-mono-num text-white/80">毛利率 {bom.grossMarginPct.toFixed(0)}%</span>
+              <div className="flex justify-between text-[11px] text-[#6B7280]">
+                <span>含音箱 / 功放 / DSP / 调试</span>
+                <span className="font-mono-num text-[#D1D5DB]">毛利 {bom.grossMarginPct.toFixed(0)}%</span>
               </div>
             </div>
 
             <div className="space-y-1 text-xs">
-              <div className="flex justify-between py-1.5 border-b border-white/10">
+              <div className="flex justify-between py-1.5 border-b border-white/8">
                 <span className="text-[#9CA3AF]">空间容积</span>
                 <span className="font-mono-num text-white font-medium">{Math.round(metrics.V || 0)} m³</span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-white/10">
+              <div className="flex justify-between py-1.5 border-b border-white/8">
                 <span className="text-[#9CA3AF]">已布音箱 / 总功率</span>
-                <span style={{ color: accent }} className="font-mono-num font-medium">
+                <span className="font-mono-num text-white font-medium">
                   {activeSpeakerCount} 只 · {bom.totalPowerWatts}W
                 </span>
               </div>
-              <div className="flex justify-between py-1.5 border-b border-white/10">
-                <span className="text-[#9CA3AF]">甲方白话评语</span>
-                <span className="text-white font-medium truncate max-w-[165px]">{verdict.headline.split('·')[0]}</span>
+              <div className="flex justify-between py-1.5">
+                <span className="text-[#9CA3AF]">验收结论</span>
+                <span className="text-[#E5E7EB] font-medium truncate max-w-[175px]">
+                  {verdict.headline.split('·')[0]}
+                </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <button
-                onClick={onOpenBom}
-                className="h-9 rounded-full bg-[#0F1215] hover:bg-[#191E24] border border-white/20 text-white text-xs font-medium transition flex items-center justify-center gap-1.5"
-              >
-                <FileSpreadsheet className="w-3.5 h-3.5" />
-                报价与 PDF
-              </button>
-              <button
-                onClick={onOpenH5}
-                style={{ backgroundColor: accent }}
-                className="h-9 rounded-full text-black text-xs font-semibold hover:brightness-110 transition flex items-center justify-center gap-1.5"
-              >
-                <Smartphone className="w-3.5 h-3.5" />
-                发给甲方 H5
-              </button>
-            </div>
+            {/* 4-Zone Audience Independent Telemetry */}
+            {activeSpeakerCount > 0 && metrics.zones && metrics.zones.length > 0 && (
+              <div className="pt-2 border-t border-white/8 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
+                  <span>听音分区独立遥测</span>
+                  <span className="font-mono-num text-[10px]">SPL · 均匀度 · STI</span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {metrics.zones.map((z) => (
+                    <div
+                      key={z.id}
+                      className="rounded-lg bg-white/[0.03] border border-white/8 px-2 py-1.5 font-mono-num"
+                    >
+                      <div className="flex items-center justify-between text-[10px]">
+                        <span className="text-[#9CA3AF] font-sans">{z.label}</span>
+                        <span
+                          style={{
+                            color: z.avgSti >= 0.6 ? PASS_COLOR : z.avgSti >= 0.45 ? WARN_COLOR : ALERT_COLOR
+                          }}
+                        >
+                          {z.avgSti.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex items-baseline justify-between mt-0.5 text-[11px]">
+                        <span className="text-white font-semibold">{z.avgSPL.toFixed(1)}dB</span>
+                        <span className="text-[#9CA3AF] text-[10px]">±{z.uniformity.toFixed(1)}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* 7-Octave-Band IEC 60268-16 STI Spectrum */}
+            {activeSpeakerCount > 0 && metrics.stiOctave7 && (
+              <div className="pt-2 border-t border-white/8 space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-[#9CA3AF]">
+                  <span>IEC 7倍频带 STI (125–8kHz)</span>
+                  <span className="font-mono-num text-[10px] text-[#D1D5DB]">上行掩蔽</span>
+                </div>
+                <div className="grid grid-cols-7 gap-1 items-end h-12 bg-white/[0.03] rounded-xl p-1.5 border border-white/8">
+                  {OCTAVE_BANDS_7.map((b) => {
+                    const v = metrics.stiOctave7?.[b] ?? 0;
+                    const label = b >= 1000 ? `${b / 1000}k` : `${b}`;
+                    return (
+                      <div key={b} className="flex flex-col items-center h-full justify-end">
+                        <div className="w-full bg-white/8 rounded-sm h-5 flex items-end overflow-hidden">
+                          <div
+                            style={{
+                              height: `${Math.min(100, v * 100)}%`,
+                              backgroundColor: b === 1000 || b === 2000 ? accent : '#FFFFFF',
+                              opacity: b === 1000 || b === 2000 ? 0.9 : 0.45 + v * 0.45
+                            }}
+                            className="w-full transition-all duration-200"
+                          />
+                        </div>
+                        <span className="font-mono-num text-[9px] text-[#9CA3AF] mt-0.5 leading-none">{label}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="flex items-center justify-between border-b border-white/12 pb-2">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2">
               <div className="min-w-0">
-                <div style={{ color: accent }} className="text-[14px] font-semibold truncate">
-                  {selectedModel.name}
-                </div>
+                <div className="text-[14px] font-semibold text-white truncate">{selectedModel.name}</div>
                 <div className="font-mono-num text-[11px] text-[#9CA3AF] mt-0.5">
                   {selectedModel.covH}°×{selectedModel.covV}° · {selectedModel.rmsWatts}W · {formatCurrency(selectedModel.listPrice)}
                 </div>
               </div>
-              <button onClick={onDeselect} className="text-[#9CA3AF] hover:text-white p-1 rounded-lg hover:bg-[#181C20]">
+              <button onClick={onDeselect} className="text-[#9CA3AF] hover:text-white p-1 rounded-lg hover:bg-white/10">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -353,19 +476,48 @@ export function RightTelemetry({
                   />
                 </div>
               ))}
+
+              {/* DSP Time-Alignment Delay */}
+              <div className="pt-1 border-t border-white/8">
+                <div className="flex justify-between items-center text-xs mb-1">
+                  <span className="text-[#9CA3AF] flex items-center gap-1">
+                    <Clock className="w-3 h-3" />
+                    DSP 延时 (Delay)
+                  </span>
+                  <span className="font-mono-num text-white">{(selectedSpeaker.delayMs ?? 0).toFixed(1)} ms</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={60}
+                  step={0.5}
+                  value={selectedSpeaker.delayMs ?? 0}
+                  onChange={(e) => onUpdateSpeaker(selectedSpeaker.id, { delayMs: parseFloat(e.target.value) })}
+                  className="aura-slider"
+                />
+                <button
+                  type="button"
+                  onClick={onAutoAlignDelays}
+                  className="mt-2 w-full h-7 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/14 text-[#E5E7EB] text-[11px] font-medium transition flex items-center justify-center gap-1 cursor-pointer"
+                  title="依据音箱前后纵深距离自动计算全厅补声音箱的 Haas 延时 (+5ms 优先效应)"
+                >
+                  <Clock className="w-3 h-3" />
+                  一键 Haas 延时对齐全部补声
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-2 pt-1">
               <button
                 onClick={() => onDuplicateSpeaker(selectedSpeaker.id)}
-                className="h-8 rounded-full bg-[#0F1215] hover:bg-[#181C20] border border-white/20 text-white text-xs font-medium transition flex items-center justify-center gap-1"
+                className="h-8 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-white text-xs font-medium transition flex items-center justify-center gap-1"
               >
                 <Copy className="w-3.5 h-3.5" />
                 复制音箱
               </button>
               <button
                 onClick={() => onDeleteSpeaker(selectedSpeaker.id)}
-                className="h-8 rounded-full bg-[#0F1215] hover:bg-red-500/15 border border-red-500/40 text-red-400 text-xs font-medium transition flex items-center justify-center gap-1"
+                className="h-8 rounded-full bg-white/[0.04] hover:bg-red-500/15 border border-red-500/35 text-red-400 text-xs font-medium transition flex items-center justify-center gap-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 删除
@@ -374,6 +526,63 @@ export function RightTelemetry({
           </div>
         )}
       </div>
-    </aside>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop (>= md): Fixed Right Rail */}
+      <aside className="no-print fixed top-[68px] right-3 bottom-[106px] w-[308px] z-30 hidden md:flex flex-col gap-2.5 pointer-events-none">
+        {telemetryCards}
+      </aside>
+
+      {/* Mobile (< md): Collapsed Compact Telemetry Pill at Startup + Expandable Sheet */}
+      {!mobileOpen ? (
+        <button
+          onClick={() => setMobileOpen(true)}
+          className="no-print md:hidden fixed top-[102px] right-2.5 z-20 glass-panel rounded-full px-3 h-8 border border-white/15 shadow-lg flex items-center gap-1.5 text-[11px] font-semibold text-white"
+        >
+          {selectedSpeaker && selectedModel && !ghostMode ? (
+            <>
+              <Sliders className="w-3.5 h-3.5 shrink-0 text-white" />
+              <span>调节音箱</span>
+            </>
+          ) : (
+            <>
+              <span style={{ backgroundColor: dotSpl }} className="w-2 h-2 rounded-full shrink-0" />
+              <span className="font-mono-num">
+                {activeSpeakerCount ? `${metrics.avgSPL.toFixed(1)}dB` : '--'}
+              </span>
+              <span className="text-white/30">·</span>
+              <span className="font-mono-num text-[#D1D5DB]">
+                {activeSpeakerCount ? `±${metrics.uniformity.toFixed(1)}` : '--'}
+              </span>
+              <Activity className="w-3 h-3 text-[#9CA3AF]" />
+            </>
+          )}
+        </button>
+      ) : (
+        <div className="no-print md:hidden fixed inset-0 z-40 bg-[#060A10]/45 backdrop-blur-md flex flex-col justify-end p-2.5">
+          <div className="w-full max-h-[82vh] flex flex-col gap-2 overflow-hidden">
+            <div className="flex items-center justify-between px-3.5 py-2.5 glass-panel rounded-2xl border border-white/15 shrink-0">
+              <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                <span>{selectedSpeaker && selectedModel && !ghostMode ? '音箱微调与声学遥测' : '实时声学遥测与预算'}</span>
+              </div>
+              <button
+                onClick={() => setMobileOpen(false)}
+                aria-label="关闭遥测面板"
+                className="p-1 rounded-lg text-[#9CA3AF] hover:text-white hover:bg-white/10"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-y-auto space-y-2.5 pb-1">
+              {telemetryCards}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

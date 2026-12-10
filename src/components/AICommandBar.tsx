@@ -1,4 +1,4 @@
-import { Activity, Scale, Sparkles, Target, Wand2 } from 'lucide-react';
+import { Scale, Sparkles, Target } from 'lucide-react';
 import { useState } from 'react';
 import { formatCurrency } from '../engine/bomEngine';
 import type { GhostPlan } from '../types/acoustic';
@@ -12,10 +12,8 @@ interface AICommandBarProps {
   onApplyGhostPlan: () => void;
   onCancelGhost: () => void;
   onExecuteCommand: (cmd: string) => void;
-  onOpenWizard: () => void;
   onTriggerCeilingAB: () => void;
   onTriggerMainPA: () => void;
-  onTriggerDiagnose: () => void;
 }
 
 export function AICommandBar({
@@ -27,10 +25,8 @@ export function AICommandBar({
   onApplyGhostPlan,
   onCancelGhost,
   onExecuteCommand,
-  onOpenWizard,
   onTriggerCeilingAB,
-  onTriggerMainPA,
-  onTriggerDiagnose
+  onTriggerMainPA
 }: AICommandBarProps) {
   const [textVal, setTextVal] = useState('');
 
@@ -41,19 +37,13 @@ export function AICommandBar({
   };
 
   return (
-    <div className="no-print fixed bottom-3.5 left-1/2 -translate-x-1/2 z-30 w-[94vw] max-w-[760px] flex flex-col items-center gap-2 pointer-events-none">
+    <div className="no-print fixed bottom-2.5 sm:bottom-3.5 left-1/2 -translate-x-1/2 z-30 w-[calc(100vw-16px)] sm:w-[92vw] max-w-[600px] flex flex-col items-center gap-2 pointer-events-none">
       {/* Ghost Preview A/B Confirmation Bar */}
       {ghostMode && ghostPlans.A && ghostPlans.B && (
-        <div
-          style={{ borderColor: `${accentColor}77` }}
-          className="w-full glass-panel rounded-2xl px-3.5 py-2.5 border pointer-events-auto flex flex-wrap items-center justify-between gap-2"
-        >
-          <div className="flex items-center gap-2 flex-wrap">
-            <span
-              style={{ color: accentColor, backgroundColor: `${accentColor}20`, borderColor: `${accentColor}55` }}
-              className="text-[11px] font-semibold px-2.5 py-1 rounded-full border"
-            >
-              幽灵态 A/B 对比
+        <div className="w-full glass-panel rounded-2xl px-3.5 py-2.5 border border-white/20 pointer-events-auto flex flex-wrap items-center justify-between gap-2 shadow-2xl">
+          <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
+            <span className="text-[11px] font-semibold px-2.5 py-1 rounded-full bg-white/10 text-white border border-white/15">
+              A/B 对比
             </span>
 
             {(['A', 'B'] as const).map((key) => {
@@ -63,16 +53,13 @@ export function AICommandBar({
                 <button
                   key={key}
                   onClick={() => onSelectGhostPlan(key)}
-                  style={
+                  className={`px-2.5 sm:px-3 py-1 rounded-full text-xs font-medium border transition ${
                     active
-                      ? { backgroundColor: `${accentColor}22`, borderColor: accentColor, color: accentColor }
-                      : undefined
-                  }
-                  className={`px-3 py-1 rounded-full text-xs font-medium border transition ${
-                    active ? '' : 'bg-[#0F1215] border-white/20 text-white hover:bg-[#181C20]'
+                      ? 'bg-white text-black border-white font-semibold'
+                      : 'bg-[#0F1215] border-white/15 text-[#D1D5DB] hover:text-white'
                   }`}
                 >
-                  {key === 'A' ? '方案 A 经济型' : '方案 B 高均匀'} ·{' '}
+                  方案 {key} ·{' '}
                   <span className="font-mono-num">
                     {plan.count}只 · ±{plan.uniformity.toFixed(1)}dB · {formatCurrency(plan.estimatedTotal)}
                   </span>
@@ -84,7 +71,7 @@ export function AICommandBar({
           <div className="flex items-center gap-1.5">
             <button
               onClick={onCancelGhost}
-              className="px-3 py-1 rounded-full bg-[#0F1215] hover:bg-[#181C20] border border-white/20 text-white text-xs transition"
+              className="px-3 py-1 rounded-full bg-white/[0.06] hover:bg-white/[0.12] border border-white/15 text-[#D1D5DB] hover:text-white text-xs transition"
             >
               取消
             </button>
@@ -99,13 +86,10 @@ export function AICommandBar({
         </div>
       )}
 
-      {/* AI Command Capsule */}
-      <div className="w-full glass-panel rounded-2xl p-2 border border-white/15 pointer-events-auto">
+      {/* Compact AI Command Capsule (strictly non-duplicate quick layout actions) */}
+      <div className="w-full glass-panel rounded-2xl p-1.5 sm:p-2 border border-white/12 pointer-events-auto shadow-2xl">
         <div className="flex items-center gap-2 px-1.5">
-          <div
-            style={{ backgroundColor: `${accentColor}20`, borderColor: `${accentColor}55`, color: accentColor }}
-            className="w-7 h-7 rounded-full border flex items-center justify-center shrink-0"
-          >
+          <div className="w-7 h-7 rounded-full bg-white/[0.07] border border-white/12 text-[#D1D5DB] flex items-center justify-center shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </div>
           <input
@@ -115,8 +99,8 @@ export function AICommandBar({
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleSubmit();
             }}
-            placeholder="输入需求指令，如：长16米宽10米高4米、吸顶自动布点、降混响、目标88dB、预算5万..."
-            className="w-full bg-transparent text-[13px] sm:text-sm text-white placeholder-[#6B7280] focus:outline-none py-1"
+            placeholder="输入需求指令：如 16×10m、吸顶布点、降混响、目标88dB..."
+            className="w-full min-w-0 bg-transparent text-xs sm:text-[13px] text-white placeholder-[#6B7280] focus:outline-none py-1"
           />
           <button
             onClick={handleSubmit}
@@ -126,35 +110,20 @@ export function AICommandBar({
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-white/10 px-1 overflow-x-auto">
-          <button
-            onClick={onOpenWizard}
-            style={{ borderColor: `${accentColor}66`, color: accentColor, backgroundColor: `${accentColor}14` }}
-            className="shrink-0 px-3 py-1 rounded-full border text-xs font-medium hover:brightness-110 transition flex items-center gap-1"
-          >
-            <Wand2 className="w-3 h-3" />
-            3分钟出三套方案
-          </button>
+        <div className="no-scrollbar flex items-center gap-1.5 mt-1.5 pt-1.5 border-t border-white/8 px-1 overflow-x-auto">
           <button
             onClick={onTriggerCeilingAB}
-            className="shrink-0 px-3 py-1 rounded-full bg-[#0F1215] hover:bg-[#181C20] border border-white/18 text-xs text-white transition flex items-center gap-1"
+            className="shrink-0 px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/12 text-xs text-[#D1D5DB] hover:text-white transition flex items-center gap-1.5"
           >
             <Scale className="w-3 h-3 text-[#9CA3AF]" />
-            AI 吸顶 A/B 对比
+            吸顶 A/B 对比
           </button>
           <button
             onClick={onTriggerMainPA}
-            className="shrink-0 px-3 py-1 rounded-full bg-[#0F1215] hover:bg-[#181C20] border border-white/18 text-xs text-white transition flex items-center gap-1"
+            className="shrink-0 px-3 py-1 rounded-full bg-white/[0.04] hover:bg-white/[0.1] border border-white/12 text-xs text-[#D1D5DB] hover:text-white transition flex items-center gap-1.5"
           >
             <Target className="w-3 h-3 text-[#9CA3AF]" />
-            主扩对称+自动对准
-          </button>
-          <button
-            onClick={onTriggerDiagnose}
-            className="shrink-0 px-3 py-1 rounded-full bg-[#0F1215] hover:bg-[#181C20] border border-white/18 text-xs text-white transition flex items-center gap-1"
-          >
-            <Activity className="w-3 h-3 text-[#9CA3AF]" />
-            AI 声场诊断
+            主扩对称 + 自动对准
           </button>
         </div>
       </div>

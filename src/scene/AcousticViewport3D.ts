@@ -4,7 +4,10 @@ import { MATERIAL_CATALOG } from '../data/catalog';
 import {
   computePointAcousticSample,
   easeAcousticColor,
+  getAudienceFloorHeightAtX,
+  getListeningHeightAtX,
   getPillarCoords,
+  getStageCutX,
   stiAcousticColor,
   turboColor
 } from '../engine/acoustics';
@@ -29,6 +32,7 @@ export interface PinnedProbeInfo {
     modelName: string;
     distM: number;
     delayMs: number;
+    dspDelayMs?: number;
   }>;
   minDelayMs: number;
   maxDelayMs: number;
@@ -79,6 +83,7 @@ export interface ViewportSyncState {
   targetSPL?: number;
   heatmapStyle?: HeatmapStyleMode;
   usePrecisionISM?: boolean;
+  coherentPhase?: boolean;
 }
 
 interface WavefrontItem {
@@ -244,8 +249,8 @@ export class AcousticViewport3D {
     const height = Math.max(1, container.clientHeight);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x040608);
-    this.scene.fog = new THREE.FogExp2(0x040608, 0.011);
+    this.scene.background = new THREE.Color(0x06090e);
+    this.scene.fog = new THREE.FogExp2(0x070b11, 0.011);
 
     this.camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 520);
     this.camera.position.set(16, 13, 18);
@@ -306,6 +311,8 @@ export class AcousticViewport3D {
     this.warmFillRight.position.set(4, 3.6, 0);
     this.scene.add(this.warmFillRight);
 
+    this.initArchitecturalBackdrop();
+
     this.sectionOverlayGroup.visible = false;
     this.planOverlayGroup.visible = false;
     this.scene.add(
@@ -337,7 +344,7 @@ export class AcousticViewport3D {
     this.heatmapTexture.magFilter = THREE.LinearFilter;
     this.heatmapTexture.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
-    const heatGeo = new THREE.PlaneGeometry(1, 1);
+    const heatGeo = new THREE.PlaneGeometry(1, 1, 48, 1);
     const heatMat = new THREE.MeshBasicMaterial({
       map: this.heatmapTexture,
       transparent: true,
@@ -412,7 +419,7 @@ export class AcousticViewport3D {
       g: nextState.ghostMode,
       cones: nextState.showCones,
       c: nextState.accentColor,
-      r: `${nextState.room.L}-${nextState.room.W}-${nextState.room.He}`
+      r: `${nextState.room.L}-${nextState.room.W}-${nextState.room.He}-${nextState.room.seatingRakeDeg ?? 0}`
     });
     if (spKey !== this.lastSpeakerKey) {
       this.lastSpeakerKey = spKey;
@@ -426,6 +433,7 @@ export class AcousticViewport3D {
       m: nextState.materials,
       f: nextState.freq,
       ism: Boolean(nextState.usePrecisionISM),
+      coh: Boolean(nextState.coherentPhase),
       pol: nextState.catalog.map((c) =>
         c.polarData ? `${c.id}:${c.polarData.sha256 || c.polarData.fileName}:${c.polarData.angles.length}:${c.polarData.verticalAngles?.length || 0}` : c.id
       )
@@ -464,7 +472,7 @@ export class AcousticViewport3D {
     const gridFingerprint = activeGrid
       ? `${activeGrid[0]?.toFixed(3)}_${activeGrid[Math.floor(activeGrid.length * 0.37)]?.toFixed(3)}_${activeGrid[Math.floor(activeGrid.length / 2)]?.toFixed(3)}_${activeGrid[activeGrid.length - 1]?.toFixed(3)}`
       : 'none';
-    const heatKey = `${nextState.gridW}x${nextState.gridH}-${nextState.showContourGrid}-${targetSPL}-${heatmapStyle}-${nextState.room.L}x${nextState.room.W}-${nextState.room.ambientNoiseDb ?? 42}-${gridFingerprint}`;
+    const heatKey = `${nextState.gridW}x${nextState.gridH}-${nextState.showContourGrid}-${targetSPL}-${heatmapStyle}-${nextState.room.L}x${nextState.room.W}-${nextState.room.ambientNoiseDb ?? 42}-${nextState.room.seatingRakeDeg ?? 0}-${Boolean(nextState.coherentPhase)}-${gridFingerprint}`;
     if (activeGrid && heatKey !== this.lastHeatmapKey) {
       this.lastHeatmapKey = heatKey;
       this.drawHeatmap(
@@ -1261,11 +1269,21 @@ export class AcousticViewport3D {
       this.sectionFadeItems.push({ material: secGridMat, baseOpacity: 0.16 });
     }
 
-    // Highlighted Listening Plane Datum Line (y = He) across the section cut
-    const datumPts = [
-      new THREE.Vector3(-halfL - 0.35, He, cutZ + 0.01),
-      new THREE.Vector3(halfL + 0.35, He, cutZ + 0.01)
-    ];
+    // Highlighted Listening Plane Datum Line (follows seating rake profile) across the section cut
+    const stageCutX = getStageCutX(st.room);
+    const rearListenY = getListeningHeightAtX(st.room, halfL);
+    const datumPts =
+      (st.room.seatingRakeDeg ?? 0) > 0.05
+        ? [
+            new THREE.Vector3(-halfL - 0.35, He, cutZ + 0.01),
+            new THREE.Vector3(stageCutX, He, cutZ + 0.01),
+            new THREE.Vector3(stageCutX, He, cutZ + 0.01),
+            new THREE.Vector3(halfL + 0.35, rearListenY, cutZ + 0.01)
+          ]
+        : [
+            new THREE.Vector3(-halfL - 0.35, He, cutZ + 0.01),
+            new THREE.Vector3(halfL + 0.35, He, cutZ + 0.01)
+          ];
     const datumMat = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
@@ -1544,24 +1562,80 @@ export class AcousticViewport3D {
       this.heightScaledGroups.push(pillarsGroup);
     }
 
-    if (st.showFurniture) {
-      this.buildAudienceSeating(L, W, stageDepth, pillarCoords);
+    // Stepped / Raked Audience Floor Tiers (when seatingRakeDeg > 0)
+    const rakeDeg = Math.max(0, Math.min(15, st.room.seatingRakeDeg ?? 0));
+    if (rakeDeg > 0.05) {
+      const stageCutX = getStageCutX(st.room);
+      const riserPitch = 1.05;
+      const riserMat = new THREE.MeshStandardMaterial({ color: 0x16191e, roughness: 0.65, metalness: 0.18 });
+      const riserGroup = new THREE.Group();
+      for (let rx = stageCutX + 0.15; rx < L / 2 - 0.15; rx += riserPitch) {
+        const tierEndX = Math.min(L / 2 - 0.02, rx + riserPitch);
+        const tierDepth = tierEndX - rx;
+        if (tierDepth < 0.15) continue;
+        const midX = (rx + tierEndX) * 0.5;
+        const tierH = getAudienceFloorHeightAtX(st.room, midX);
+        if (tierH <= 0.02) continue;
+        const tierMesh = new THREE.Mesh(new THREE.BoxGeometry(tierDepth + 0.01, tierH, W - 0.04), floorMat);
+        tierMesh.position.set(midX, tierH * 0.5, 0);
+        tierMesh.receiveShadow = true;
+        tierMesh.castShadow = true;
+        riserGroup.add(tierMesh);
+
+        const nosing = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.03, W - 0.12), riserMat);
+        nosing.position.set(rx, tierH - 0.015, 0);
+        riserGroup.add(nosing);
+      }
+      this.roomGroup.add(riserGroup);
     }
 
-    // Holographic Heatmap Frame
+    if (st.showFurniture) {
+      this.buildAudienceSeating(st.room, stageDepth, pillarCoords);
+    }
+
+    // Conform Heatmap Plane Geometry to Raked Audience Listening Surface
     this.heatmapMesh.scale.set(L, W, 1);
     this.heatmapMesh.position.y = He;
+    const posAttr = this.heatmapMesh.geometry.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < posAttr.count; i++) {
+      const localX = posAttr.getX(i);
+      const worldX = localX * L;
+      const deltaY = getAudienceFloorHeightAtX(st.room, worldX);
+      posAttr.setZ(i, deltaY);
+    }
+    posAttr.needsUpdate = true;
+    this.heatmapMesh.geometry.computeBoundingBox();
+    this.heatmapMesh.geometry.computeBoundingSphere();
 
-    const frameGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(L, 0.015, W));
-    const frameLine = new THREE.LineSegments(frameGeo, new THREE.LineBasicMaterial({ color: accentColorObj, transparent: true, opacity: 0.48 }));
-    frameLine.position.y = He;
-    this.heatmapFrameGroup.add(frameLine);
+    // Holographic Heatmap Frame (conforms to stage + raked audience listening profile)
+    const frameMat = new THREE.LineBasicMaterial({ color: accentColorObj, transparent: true, opacity: 0.48 });
+    const stageCutX = getStageCutX(st.room);
+    const frameSegs: THREE.Vector3[] = [];
+    const frameXs =
+      rakeDeg > 0.05
+        ? [-L / 2, stageCutX, L / 2]
+        : [-L / 2, L / 2];
+    for (let i = 0; i < frameXs.length - 1; i++) {
+      const x0 = frameXs[i];
+      const x1 = frameXs[i + 1];
+      const y0 = getListeningHeightAtX(st.room, x0);
+      const y1 = getListeningHeightAtX(st.room, x1);
+      frameSegs.push(new THREE.Vector3(x0, y0, -W / 2), new THREE.Vector3(x1, y1, -W / 2));
+      frameSegs.push(new THREE.Vector3(x0, y0, W / 2), new THREE.Vector3(x1, y1, W / 2));
+    }
+    const frontY = getListeningHeightAtX(st.room, -L / 2);
+    const rearY = getListeningHeightAtX(st.room, L / 2);
+    frameSegs.push(new THREE.Vector3(-L / 2, frontY, -W / 2), new THREE.Vector3(-L / 2, frontY, W / 2));
+    frameSegs.push(new THREE.Vector3(L / 2, rearY, -W / 2), new THREE.Vector3(L / 2, rearY, W / 2));
+    this.heatmapFrameGroup.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(frameSegs), frameMat));
 
     const pinMat = new THREE.MeshBasicMaterial({ color: accentColorObj, transparent: true, opacity: 0.48 });
-    const pinGeo = new THREE.CylinderGeometry(0.018, 0.018, He, 6);
     [[-L / 2, -W / 2], [L / 2, -W / 2], [-L / 2, W / 2], [L / 2, W / 2]].forEach(([cx, cz]) => {
-      const pin = new THREE.Mesh(pinGeo, pinMat);
-      pin.position.set(cx, He / 2, cz);
+      const topY = getListeningHeightAtX(st.room, cx);
+      const floorY = getAudienceFloorHeightAtX(st.room, cx);
+      const pinH = Math.max(0.2, topY - floorY);
+      const pin = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, pinH, 6), pinMat);
+      pin.position.set(cx, floorY + pinH / 2, cz);
       this.heatmapFrameGroup.add(pin);
     });
 
@@ -1569,7 +1643,8 @@ export class AcousticViewport3D {
     this.updateSmartCutaway(0, true);
   }
 
-  private buildAudienceSeating(L: number, W: number, stageDepth: number, pillarCoords: Array<{ x: number; z: number; r: number }>) {
+  private buildAudienceSeating(room: RoomConfig, stageDepth: number, pillarCoords: Array<{ x: number; z: number; r: number }>) {
+    const { L, W } = room;
     const startX = -L / 2 + stageDepth + 1.3;
     const endX = L / 2 - 1.1;
     const rowPitch = 1.05;
@@ -1605,17 +1680,18 @@ export class AcousticViewport3D {
 
     const dummy = new THREE.Object3D();
     positions.forEach((pos, idx) => {
-      dummy.position.set(pos.x, 0.44, pos.z);
+      const baseY = getAudienceFloorHeightAtX(room, pos.x);
+      dummy.position.set(pos.x, baseY + 0.44, pos.z);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       instSeat.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(pos.x + 0.21, 0.68, pos.z);
+      dummy.position.set(pos.x + 0.21, baseY + 0.68, pos.z);
       dummy.rotation.set(0, 0, -0.16);
       dummy.updateMatrix();
       instBack.setMatrixAt(idx, dummy.matrix);
 
-      dummy.position.set(pos.x, 0.21, pos.z);
+      dummy.position.set(pos.x, baseY + 0.21, pos.z);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       instLeg.setMatrixAt(idx, dummy.matrix);
@@ -2179,6 +2255,90 @@ export class AcousticViewport3D {
     this.mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   }
 
+  private initArchitecturalBackdrop() {
+    // 1. Subtle atmospheric horizon sky dome so the dark studio feels deep rather than an empty black void
+    const skyGeo = new THREE.SphereGeometry(230, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldDir = normalize(wp.xyz);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldDir;
+        void main() {
+          float h = clamp(vWorldDir.y, -1.0, 1.0);
+          vec3 nadir = vec3(0.020, 0.026, 0.036);
+          vec3 horizon = vec3(0.068, 0.094, 0.132);
+          vec3 zenith = vec3(0.016, 0.022, 0.032);
+          vec3 col = h >= 0.0
+            ? mix(horizon, zenith, pow(h, 0.42))
+            : mix(horizon, nadir, pow(-h, 0.55));
+          // Whisper-thin luminous architectural horizon line
+          float band = exp(-pow(abs(h - 0.012) * 32.0, 2.0));
+          col += vec3(0.055, 0.085, 0.125) * band;
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    const skyDome = new THREE.Mesh(skyGeo, skyMat);
+    skyDome.renderOrder = -2;
+    this.scene.add(skyDome);
+
+    // 2. Radial-fading infinite architectural ground grid (2m minor + 10m major + soft concentric rings)
+    const gridGeo = new THREE.PlaneGeometry(180, 180);
+    const gridMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: false,
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vWorldPos;
+        float gridFactor(vec2 coord, float stepSize) {
+          vec2 p = coord / stepSize;
+          vec2 g = abs(fract(p - 0.5) - 0.5) / max(fwidth(p), vec2(0.0005));
+          float line = min(g.x, g.y);
+          return 1.0 - min(line, 1.0);
+        }
+        void main() {
+          vec2 xz = vWorldPos.xz;
+          float dist = length(xz);
+          float minor = gridFactor(xz, 2.0);
+          float major = gridFactor(xz, 10.0);
+
+          // Subtle architectural reference rings at 22m and 42m
+          float r1 = 1.0 - smoothstep(0.0, 0.18, abs(dist - 22.0));
+          float r2 = 1.0 - smoothstep(0.0, 0.24, abs(dist - 42.0));
+
+          float radialFade = smoothstep(76.0, 12.0, dist);
+          float alpha = (minor * 0.07 + major * 0.14 + (r1 * 0.07 + r2 * 0.05)) * radialFade;
+          if (alpha < 0.003) discard;
+
+          vec3 col = mix(vec3(0.46, 0.58, 0.72), vec3(0.65, 0.76, 0.90), major);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `
+    });
+    const gridPlane = new THREE.Mesh(gridGeo, gridMat);
+    gridPlane.rotation.x = -Math.PI / 2;
+    gridPlane.position.y = -0.04;
+    gridPlane.renderOrder = -1;
+    this.scene.add(gridPlane);
+  }
+
   private initHoverProbeMesh() {
     const grp = new THREE.Group();
     grp.visible = false;
@@ -2594,23 +2754,23 @@ export class AcousticViewport3D {
     if (!this.pinnedProbeCoords) return;
 
     const { x, z } = this.pinnedProbeCoords;
-    const { He } = st.room;
+    const probeY = getListeningHeightAtX(st.room, x);
     const accentCol = new THREE.Color(st.accentColor);
-    const probePos = new THREE.Vector3(x, He, z);
+    const probePos = new THREE.Vector3(x, probeY, z);
 
     // Pinned 3D Mic Beacon
     const mast = new THREE.Mesh(
       new THREE.CylinderGeometry(0.022, 0.022, 1.15, 12),
       new THREE.MeshBasicMaterial({ color: accentCol })
     );
-    mast.position.set(x, He + 0.575, z);
+    mast.position.set(x, probeY + 0.575, z);
     this.pinnedProbeGroup.add(mast);
 
     const head = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 16, 16),
       new THREE.MeshBasicMaterial({ color: 0xffffff })
     );
-    head.position.set(x, He + 1.18, z);
+    head.position.set(x, probeY + 1.18, z);
     this.pinnedProbeGroup.add(head);
 
     for (let i = 0; i < 2; i++) {
@@ -2625,26 +2785,28 @@ export class AcousticViewport3D {
         depthWrite: false
       });
       const rMesh = new THREE.Mesh(rGeo, rMat);
-      rMesh.position.set(x, He + 0.038 + i * 0.005, z);
+      rMesh.position.set(x, probeY + 0.038 + i * 0.005, z);
       this.pinnedProbeGroup.add(rMesh);
       this.pinnedProbeRings.push(rMesh);
     }
 
-    // Arrival-time laser beams from every active speaker to this exact seat
+    // Arrival-time laser beams from every active speaker to this exact seat (acoustic flight + DSP delay)
     const arrivals: PinnedProbeInfo['arrivals'] = [];
     st.speakers.forEach((sp) => {
       const model = st.catalog.find((m) => m.id === sp.modelId) || st.catalog[0];
       const spPos = new THREE.Vector3(sp.x, sp.y, sp.z);
       const distM = spPos.distanceTo(probePos);
-      const delayMs = (distM / 343) * 1000;
+      const dspDelayMs = Math.max(0, sp.delayMs ?? 0);
+      const delayMs = (distM / 343) * 1000 + dspDelayMs;
       arrivals.push({
         speakerId: sp.id,
         modelName: model?.name || sp.modelId,
         distM: Number(distM.toFixed(2)),
-        delayMs: Number(delayMs.toFixed(1))
+        delayMs: Number(delayMs.toFixed(1)),
+        dspDelayMs: Number(dspDelayMs.toFixed(1))
       });
 
-      const beamGeo = new THREE.BufferGeometry().setFromPoints([spPos, new THREE.Vector3(x, He + 0.06, z)]);
+      const beamGeo = new THREE.BufferGeometry().setFromPoints([spPos, new THREE.Vector3(x, probeY + 0.06, z)]);
       const beamMat = new THREE.LineBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
@@ -2659,7 +2821,7 @@ export class AcousticViewport3D {
     const pillars = getPillarCoords(st.room);
     const sample = computePointAcousticSample(
       x,
-      He,
+      probeY,
       z,
       st.speakers,
       st.catalog,
@@ -2667,7 +2829,8 @@ export class AcousticViewport3D {
       pillars,
       st.room,
       st.materials,
-      Boolean(st.usePrecisionISM)
+      Boolean(st.usePrecisionISM),
+      Boolean(st.coherentPhase)
     );
     const minDelayMs = arrivals[0]?.delayMs ?? 0;
     const maxDelayMs = arrivals[arrivals.length - 1]?.delayMs ?? 0;
@@ -2908,14 +3071,15 @@ export class AcousticViewport3D {
     const heatHits = this.raycaster.intersectObject(this.heatmapMesh);
     if (heatHits.length > 0) {
       const pt = heatHits[0].point;
+      const hoverY = getListeningHeightAtX(this.currentState.room, pt.x);
       if (this.hoverProbeObj) {
         this.hoverProbeObj.visible = true;
-        this.hoverProbeObj.position.set(pt.x, this.currentState.room.He, pt.z);
+        this.hoverProbeObj.position.set(pt.x, hoverY, pt.z);
       }
       const pillars = getPillarCoords(this.currentState.room);
       const sample = computePointAcousticSample(
         pt.x,
-        this.currentState.room.He,
+        hoverY,
         pt.z,
         this.currentState.speakers,
         this.currentState.catalog,
@@ -2923,7 +3087,8 @@ export class AcousticViewport3D {
         pillars,
         this.currentState.room,
         this.currentState.materials,
-        Boolean(this.currentState.usePrecisionISM)
+        Boolean(this.currentState.usePrecisionISM),
+        Boolean(this.currentState.coherentPhase)
       );
       this.callbacks.onHoverSPL?.({
         spl: sample.totalSPL,

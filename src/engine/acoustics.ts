@@ -6,11 +6,13 @@ import type {
   FreqBand,
   GhostPlan,
   MaterialSelection,
+  OctaveBand7,
   PillarCoord,
   PlacedSpeaker,
   RoomConfig,
   SpeakerModel,
-  TierProposal
+  TierProposal,
+  ZoneMetric
 } from '../types/acoustic';
 import { hasUsableMeasuredPolar, interpolatePolarLossHV } from './polarParser';
 
@@ -153,8 +155,87 @@ export function isOccludedByPillar(
 }
 
 export const DEFAULT_AMBIENT_NOISE_DB = 42;
+export const OCTAVE_BANDS_7: OctaveBand7[] = [125, 250, 500, 1000, 2000, 4000, 8000];
 const SPEED_OF_SOUND = 343;
 const IEC_MTF_FREQS = [0.63, 0.8, 1.0, 1.25, 1.6, 2.0, 2.5, 3.15, 4.0, 5.0, 6.3, 8.0, 10.0, 12.5];
+const DECAY_DENOM = 13.815510557964274; // 6 * ln(10)
+
+// IEC 60268-16:2020 Male speech octave weights (alpha) and redundancy factors (beta)
+const IEC_ALPHA_7 = [0.085, 0.127, 0.230, 0.233, 0.309, 0.224, 0.173];
+const IEC_BETA_7 = [0.085, 0.078, 0.065, 0.011, 0.047, 0.095, 0.0];
+// IEC 60268-16 Table A.4 absolute hearing threshold of audibility (dB SPL)
+const IEC_AUD_THRESH_E_7 = [46, 27, 12, 6.5, 7.5, 8.0, 12.0].map((d) => Math.pow(10, d / 10));
+// IEC 60268-16 Table A.2 male speech octave relative spectrum (energy-normalized across 7 bands)
+const IEC_SPEECH_RAW_DB_7 = [0.0, 0.0, -3.5, -9.5, -15.5, -21.5, -27.5];
+const IEC_SPEECH_NORM_SUM = IEC_SPEECH_RAW_DB_7.reduce((acc, d) => acc + Math.pow(10, d / 10), 0);
+const IEC_SPEECH_WEIGHT_7 = IEC_SPEECH_RAW_DB_7.map((d) => Math.pow(10, d / 10) / IEC_SPEECH_NORM_SUM);
+// NC-like room HVAC noise shape (-4.5 dB/oct roll-off) calibrated so A-weighted sum matches room.ambientNoiseDb
+const NC_NOISE_SHAPE_DB_7 = [12.0, 7.0, 2.0, -3.0, -7.0, -11.0, -15.0];
+const A_WEIGHT_DB_7 = [-16.1, -8.6, -3.2, 0.0, 1.2, 1.0, -1.1];
+const NC_BASE_DBA =
+  10 * Math.log10(NC_NOISE_SHAPE_DB_7.reduce((acc, d, i) => acc + Math.pow(10, (d + A_WEIGHT_DB_7[i]) / 10), 0));
+// ISO 9613-1 energy air absorption coefficients (Np/m) and relative loudspeaker Q scaling vs 1kHz across 7 octaves
+const AIR_M_7 = [0.0002, 0.0005, 0.001, 0.002, 0.0045, 0.012, 0.036];
+const Q_BAND_SCALE_7 = [0.55, 0.72, 0.88, 1.0, 1.22, 1.52, 1.85];
+
+/** Returns the front stage boundary X coordinate (-L/2 is stage front wall). */
+export function getStageCutX(room: RoomConfig): number {
+  return -room.L / 2 + Math.min(2.4, room.L * 0.15);
+}
+
+/** Returns audience floor elevation (m) at longitudinal coordinate x for stepped/raked seating. */
+export function getAudienceFloorHeightAtX(room: RoomConfig, x: number): number {
+  const rakeDeg = Math.max(0, Math.min(15, room.seatingRakeDeg ?? 0));
+  if (rakeDeg <= 0.05) return 0;
+  const stageCutX = getStageCutX(room);
+  if (x <= stageCutX) return 0;
+  const maxRise = Math.max(0, room.H - room.He - 0.65);
+  return Math.min(maxRise, (x - stageCutX) * Math.tan(rakeDeg * DEG2RAD));
+}
+
+/** Returns listener ear height Y (m) at longitudinal coordinate x (accounts for raked seating). */
+export function getListeningHeightAtX(room: RoomConfig, x: number): number {
+  return room.He + getAudienceFloorHeightAtX(room, x);
+}
+
+/**
+ * Automatically computes Haas-aligned DSP delays (ms) for rear/fill speakers relative to the front-most main PA.
+ */
+export function autoAlignSpeakerDelays(speakers: PlacedSpeaker[], haasOffsetMs = 5): PlacedSpeaker[] {
+  if (speakers.length <= 1) {
+    return speakers.map((s) => ({ ...s, delayMs: 0 }));
+  }
+  const minX = Math.min(...speakers.map((s) => s.x));
+  return speakers.map((sp) => {
+    const dx = sp.x - minX;
+    if (dx <= 1.2) {
+      return { ...sp, delayMs: 0 };
+    }
+    const flightMs = (dx / SPEED_OF_SOUND) * 1000 + haasOffsetMs;
+    const rounded = Math.max(0, Math.min(60, Math.round(flightMs * 2) / 2));
+    return { ...sp, delayMs: rounded };
+  });
+}
+
+function interpolateMaterialAlpha7(alpha: { 250: number; 1000: number; 4000: number }): number[] {
+  const a250 = alpha[250];
+  const a1000 = alpha[1000];
+  const a4000 = alpha[4000];
+  const clampA = (v: number) => Math.max(0.015, Math.min(0.95, v));
+  const a125 = clampA(a250 - (a1000 - a250) * 0.35);
+  const a500 = clampA((a250 + a1000) * 0.5);
+  const a2000 = clampA((a1000 + a4000) * 0.5);
+  const a8000 = clampA(a4000 + (a4000 - a1000) * 0.18);
+  return [a125, a250, a500, a1000, a2000, a4000, a8000];
+}
+
+interface Sti7BandContext {
+  rt60_7: Float64Array;
+  reverbRatio7: Float64Array;
+  noiseE7: Float64Array;
+  schroederInv: Float64Array;  // 7 * 14
+  schroederXInv: Float64Array; // 7 * 14
+}
 
 interface RoomFieldContext {
   L: number;
@@ -169,6 +250,7 @@ interface RoomFieldContext {
   effectiveRoomConstant: number;
   rt60Sec: number;
   ambientNoiseDb: number;
+  sti7: Sti7BandContext;
 }
 
 function getRoomFieldContext(
@@ -177,6 +259,7 @@ function getRoomFieldContext(
   freqKey: FreqBand
 ): RoomFieldContext {
   const b: 250 | 1000 | 4000 = freqKey === '250' ? 250 : freqKey === '4000' ? 4000 : 1000;
+  const activeBandIdx = b === 250 ? 1 : b === 4000 ? 5 : 3;
   const mCeil = MATERIAL_CATALOG.ceiling.find((m) => m.id === materials?.ceiling) || MATERIAL_CATALOG.ceiling[0];
   const mWall = MATERIAL_CATALOG.wall.find((m) => m.id === materials?.wall) || MATERIAL_CATALOG.wall[0];
   const mFloor = MATERIAL_CATALOG.floor.find((m) => m.id === materials?.floor) || MATERIAL_CATALOG.floor[0];
@@ -199,6 +282,40 @@ function getRoomFieldContext(
   const rt60Sec = Math.max(0.18, Math.min(4.5, (0.161 * V) / totalAbsArea));
   // Effective room constant R_eff = A_tot / (1 - alphaBar) for Hopkins-Stryker diffuse energy
   const effectiveRoomConstant = totalAbsArea / Math.max(0.05, 1 - alphaBar);
+  const ambientNoiseDb = room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB;
+
+  // Precompute 7-octave-band IEC 60268-16 MTF context (125 Hz - 8 kHz)
+  const ceil7 = interpolateMaterialAlpha7(mCeil.alpha);
+  const wall7 = interpolateMaterialAlpha7(mWall.alpha);
+  const floor7 = interpolateMaterialAlpha7(mFloor.alpha);
+
+  const rt60_7 = new Float64Array(7);
+  const reverbRatio7 = new Float64Array(7);
+  const noiseE7 = new Float64Array(7);
+  const schroederInv = new Float64Array(7 * 14);
+  const schroederXInv = new Float64Array(7 * 14);
+  const activeQScale = Q_BAND_SCALE_7[activeBandIdx];
+
+  for (let k = 0; k < 7; k++) {
+    const ab = (sCeil * ceil7[k] + sWall * wall7[k] + sFloor * floor7[k]) / S;
+    const absAreaK = -S * Math.log(Math.max(0.02, 1 - ab)) + 4 * AIR_M_7[k] * V;
+    const rtK = Math.max(0.18, Math.min(4.5, (0.161 * V) / absAreaK));
+    const rEffK = absAreaK / Math.max(0.05, 1 - ab);
+    rt60_7[k] = rtK;
+    // Relative diffuse-to-direct ratio in band k vs active band (room constant + typical Q frequency dependence)
+    reverbRatio7[k] = Math.max(0.12, Math.min(8.0, (effectiveRoomConstant / rEffK) * (activeQScale / Q_BAND_SCALE_7[k])));
+
+    const noiseDbK = NC_NOISE_SHAPE_DB_7[k] + (ambientNoiseDb - NC_BASE_DBA);
+    noiseE7[k] = Math.pow(10, noiseDbK / 10);
+
+    const baseOff = k * 14;
+    for (let m = 0; m < 14; m++) {
+      const x = (2 * Math.PI * IEC_MTF_FREQS[m] * rtK) / DECAY_DENOM;
+      const inv = 1 / (1 + x * x);
+      schroederInv[baseOff + m] = inv;
+      schroederXInv[baseOff + m] = x * inv;
+    }
+  }
 
   return {
     L,
@@ -212,7 +329,14 @@ function getRoomFieldContext(
     alphaBar,
     effectiveRoomConstant,
     rt60Sec,
-    ambientNoiseDb: room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB
+    ambientNoiseDb,
+    sti7: {
+      rt60_7,
+      reverbRatio7,
+      noiseE7,
+      schroederInv,
+      schroederXInv
+    }
   };
 }
 
@@ -350,6 +474,93 @@ export function computePointSTI(
   return Math.max(0.05, Math.min(0.98, tiSum / IEC_MTF_FREQS.length));
 }
 
+const mtiScratch7 = new Float64Array(7);
+
+/**
+ * Full 7-octave-band (125 Hz - 8 kHz) IEC 60268-16:2020 Schroeder MTF STI solver
+ * with 98 modulation indices (7 bands x 14 modulation freqs), upward auditory masking,
+ * absolute hearing threshold, and male alpha/beta band redundancy weighting.
+ */
+function computePointSTI7BandFast(
+  usefulEarlyEnergy: number,
+  lateReverbEnergy: number,
+  sti7: Sti7BandContext,
+  outBands?: Float64Array
+): number {
+  if (usefulEarlyEnergy + lateReverbEnergy <= 1e-9) {
+    if (outBands) outBands.fill(0);
+    return 0;
+  }
+
+  let prevBandTotalE = 0;
+  for (let k = 0; k < 7; k++) {
+    const sw = IEC_SPEECH_WEIGHT_7[k];
+    const eEarly = usefulEarlyEnergy * sw;
+    const eLate = lateReverbEnergy * sw * sti7.reverbRatio7[k];
+    const eSig = eEarly + eLate;
+    const eNoise = sti7.noiseE7[k];
+
+    // IEC 60268-16 Table A.5 upward spread of auditory masking from lower adjacent band (k - 1)
+    let eMask = 0;
+    if (k > 0 && prevBandTotalE > 1e-6) {
+      const prevDb = 10 * Math.log10(prevBandTotalE);
+      const slopeDb = prevDb < 63 ? -40 : prevDb < 67 ? -35 : prevDb < 100 ? -25 : -20;
+      eMask = prevBandTotalE * Math.pow(10, slopeDb / 10);
+    }
+
+    const eEffNoise = eNoise + eMask + IEC_AUD_THRESH_E_7[k];
+    const snrFactor = eSig / (eSig + eEffNoise);
+    prevBandTotalE = eSig + eNoise;
+
+    const baseOff = k * 14;
+    let tiSum = 0;
+    for (let m = 0; m < 14; m++) {
+      const re = eEarly + eLate * sti7.schroederInv[baseOff + m];
+      const im = -eLate * sti7.schroederXInv[baseOff + m];
+      const mRoom = Math.hypot(re, im) / eSig;
+      const mVal = Math.max(1e-5, Math.min(0.99999, mRoom * snrFactor));
+      const snrApp = Math.max(-15, Math.min(15, 10 * Math.log10(mVal / (1 - mVal))));
+      tiSum += (snrApp + 15) / 30;
+    }
+    const mtiK = tiSum / 14;
+    mtiScratch7[k] = mtiK;
+    if (outBands) outBands[k] = mtiK;
+  }
+
+  let sti = 0;
+  for (let k = 0; k < 7; k++) {
+    sti += IEC_ALPHA_7[k] * mtiScratch7[k];
+    if (k < 6) {
+      sti -= IEC_BETA_7[k] * Math.sqrt(mtiScratch7[k] * mtiScratch7[k + 1]);
+    }
+  }
+  return Math.max(0.05, Math.min(0.98, sti));
+}
+
+export function computePointSTI7Band(
+  usefulEarlyEnergy: number,
+  lateReverbEnergy: number,
+  room: RoomConfig,
+  materials: MaterialSelection | undefined,
+  freqKey: FreqBand = '1000'
+): { sti: number; bands: Record<OctaveBand7, number> } {
+  const ctx = getRoomFieldContext(room, materials, freqKey);
+  const out = new Float64Array(7);
+  const sti = computePointSTI7BandFast(usefulEarlyEnergy, lateReverbEnergy, ctx.sti7, out);
+  return {
+    sti,
+    bands: {
+      125: Number(out[0].toFixed(3)),
+      250: Number(out[1].toFixed(3)),
+      500: Number(out[2].toFixed(3)),
+      1000: Number(out[3].toFixed(3)),
+      2000: Number(out[4].toFixed(3)),
+      4000: Number(out[5].toFixed(3)),
+      8000: Number(out[6].toFixed(3))
+    }
+  };
+}
+
 export interface SpeakerPointBreakdown {
   speakerId: string;
   modelName: string;
@@ -358,6 +569,8 @@ export interface SpeakerPointBreakdown {
   polarFileName?: string;
   directivityQ: number;
   distanceM: number;
+  dspDelayMs: number;
+  arrivalMs: number;
   angleHDeg: number;
   angleVDeg: number;
   refSPL: number;
@@ -391,6 +604,7 @@ export interface PointSPLBreakdownResult {
   z: number;
   freq: FreqBand;
   useISM: boolean;
+  coherentPhase: boolean;
   airAbsCoeff: number;
   dirFactor: number;
   ambientNoiseDb: number;
@@ -401,6 +615,7 @@ export interface PointSPLBreakdownResult {
   ismNetGainDb: number;
   drRatioDb: number;
   sti: number;
+  stiOctave7: Record<OctaveBand7, number>;
   speakers: SpeakerPointBreakdown[];
 }
 
@@ -409,6 +624,7 @@ export interface PointAcousticSample {
   totalSPL: number;
   drRatioDb: number;
   sti: number;
+  stiOctave7: Record<OctaveBand7, number>;
 }
 
 function getFreqAcousticsParams(freqKey: FreqBand) {
@@ -430,6 +646,20 @@ function getFreqAcousticsParams(freqKey: FreqBand) {
   return { dirFactor, airAbs };
 }
 
+const EMPTY_STI_OCTAVE7: Record<OctaveBand7, number> = {
+  125: 0,
+  250: 0,
+  500: 0,
+  1000: 0,
+  2000: 0,
+  4000: 0,
+  8000: 0
+};
+
+function getAnalysisFreqHz(freqKey: FreqBand): number {
+  return freqKey === '250' ? 250 : freqKey === '4000' ? 4000 : 1000;
+}
+
 function evaluateSpeakerContribution(
   px: number,
   py: number,
@@ -442,12 +672,15 @@ function evaluateSpeakerContribution(
   airAbs: number,
   roomField: RoomFieldContext | null,
   includeRoomReflections: boolean,
-  includeDetails: boolean
+  includeDetails: boolean,
+  coherentPhase = false
 ) {
   const dx = px - sp.x;
   const dy = py - sp.y;
   const dz = pz - sp.z;
   const r = Math.max(0.35, Math.sqrt(dx * dx + dy * dy + dz * dz));
+  const dspDelayMs = Math.max(0, sp.delayMs ?? 0);
+  const directArrivalMs = (r / SPEED_OF_SOUND) * 1000 + dspDelayMs;
 
   const { angleH, angleV, dirAtten, polarMode } = evaluateDirectivityFromVector(
     dx,
@@ -467,12 +700,25 @@ function evaluateSpeakerContribution(
   const directSPL = refSPL - distanceAttenDb - airAbsAttenDb - dirAtten - shadowAtten;
   const directE = Math.pow(10, directSPL / 10);
 
+  const twoPiF = 2 * Math.PI * getAnalysisFreqHz(freqKey);
+  let directRe = 0;
+  let directIm = 0;
+  let ismRe = 0;
+  let ismIm = 0;
+  if (coherentPhase) {
+    const ampD = Math.sqrt(directE);
+    const phiD = -twoPiF * (directArrivalMs * 0.001);
+    directRe = ampD * Math.cos(phiD);
+    directIm = ampD * Math.sin(phiD);
+  }
+
   let ismEarlyE = 0;
   let ismLateE = 0;
   let diffuseE = 0;
   let statReverbE = 0;
   const q = roomField ? computeModelDirectivityQ(model, freqKey) : 5.0;
   const ismReflections: SpeakerPointBreakdown['ismReflections'] = [];
+  const ismArrivals: Array<{ energy: number; arrivalMs: number }> = [];
 
   if (roomField) {
     // Full statistical reverberant energy (Hopkins-Stryker: 16*pi / (Q * R_eff) * 10^(L_ref/10))
@@ -513,11 +759,20 @@ function evaluateSpeakerContribution(
         const imgSPL = refSPL - 20 * Math.log10(ir) - airAbs * ir - imgDir.dirAtten + 10 * Math.log10(refl);
         const contribE = Math.pow(10, imgSPL / 10);
         const relDelayMs = Math.max(0, ((ir - r) / SPEED_OF_SOUND) * 1000);
+        const imgArrivalMs = (ir / SPEED_OF_SOUND) * 1000 + dspDelayMs;
         const isEarly = relDelayMs <= 50;
         if (isEarly) {
           ismEarlyE += contribE;
         } else {
           ismLateE += contribE;
+        }
+        ismArrivals.push({ energy: contribE, arrivalMs: imgArrivalMs });
+
+        if (coherentPhase) {
+          const ampI = Math.sqrt(contribE);
+          const phiI = -twoPiF * (imgArrivalMs * 0.001);
+          ismRe += ampI * Math.cos(phiI);
+          ismIm += ampI * Math.sin(phiI);
         }
 
         if (includeDetails) {
@@ -541,12 +796,23 @@ function evaluateSpeakerContribution(
   }
 
   const ismE = ismEarlyE + ismLateE;
-  const totalE = directE + (includeRoomReflections ? ismE + diffuseE : 0);
+  const totalE = coherentPhase
+    ? (directRe + (includeRoomReflections ? ismRe : 0)) ** 2 +
+      (directIm + (includeRoomReflections ? ismIm : 0)) ** 2 +
+      (includeRoomReflections ? diffuseE : 0)
+    : directE + (includeRoomReflections ? ismE + diffuseE : 0);
+
   return {
     directE,
+    directArrivalMs,
+    directRe,
+    directIm,
+    ismRe,
+    ismIm,
     ismEarlyE,
     ismLateE,
     ismE,
+    ismArrivals,
     diffuseE,
     statReverbE,
     totalE,
@@ -559,6 +825,8 @@ function evaluateSpeakerContribution(
           polarFileName: model.polarData?.fileName,
           directivityQ: Number(q.toFixed(2)),
           distanceM: Number(r.toFixed(3)),
+          dspDelayMs: Number(dspDelayMs.toFixed(1)),
+          arrivalMs: Number(directArrivalMs.toFixed(1)),
           angleHDeg: Number(angleH.toFixed(1)),
           angleVDeg: Number(angleV.toFixed(1)),
           refSPL: Number(refSPL.toFixed(2)),
@@ -579,8 +847,20 @@ function evaluateSpeakerContribution(
   };
 }
 
+function arrayToOctaveRecord(arr: Float64Array): Record<OctaveBand7, number> {
+  return {
+    125: Number(arr[0].toFixed(3)),
+    250: Number(arr[1].toFixed(3)),
+    500: Number(arr[2].toFixed(3)),
+    1000: Number(arr[3].toFixed(3)),
+    2000: Number(arr[4].toFixed(3)),
+    4000: Number(arr[5].toFixed(3)),
+    8000: Number(arr[6].toFixed(3))
+  };
+}
+
 /**
- * Evaluates full acoustic telemetry (direct SPL, combined SPL, per-point D/R, per-point IEC MTF STI)
+ * Evaluates full acoustic telemetry (direct SPL, combined SPL, per-point D/R, per-point 7-band IEC MTF STI)
  * at any 3D point (px, py, pz).
  */
 export function computePointAcousticSample(
@@ -593,21 +873,26 @@ export function computePointAcousticSample(
   pillars: PillarCoord[],
   room: RoomConfig,
   materials: MaterialSelection | undefined,
-  usePrecisionISM: boolean
+  usePrecisionISM: boolean,
+  coherentPhase = false
 ): PointAcousticSample {
   if (!speakersList || speakersList.length === 0) {
-    return { directSPL: 40, totalSPL: 40, drRatioDb: 0, sti: 0 };
+    return { directSPL: 40, totalSPL: 40, drRatioDb: 0, sti: 0, stiOctave7: { ...EMPTY_STI_OCTAVE7 } };
   }
 
   const { dirFactor, airAbs } = getFreqAcousticsParams(freqKey);
   const roomField = getRoomFieldContext(room, materials, freqKey);
 
   let sumDirectE = 0;
-  let sumIsmEarlyE = 0;
-  let sumIsmLateE = 0;
+  let sumDirectRe = 0;
+  let sumDirectIm = 0;
+  let sumIsmRe = 0;
+  let sumIsmIm = 0;
+  let sumIsmTotalE = 0;
   let sumDiffuseE = 0;
   let sumStatReverbE = 0;
-  let sumTotalE = 0;
+  let minArrivalMs = Infinity;
+  const perSp: Array<ReturnType<typeof evaluateSpeakerContribution>> = [];
 
   for (let i = 0; i < speakersList.length; i++) {
     const sp = speakersList[i];
@@ -625,28 +910,63 @@ export function computePointAcousticSample(
       airAbs,
       roomField,
       usePrecisionISM,
-      false
+      false,
+      coherentPhase
     );
+    perSp.push(res);
     sumDirectE += res.directE;
-    sumIsmEarlyE += res.ismEarlyE;
-    sumIsmLateE += res.ismLateE;
+    sumDirectRe += res.directRe;
+    sumDirectIm += res.directIm;
+    sumIsmRe += res.ismRe;
+    sumIsmIm += res.ismIm;
+    sumIsmTotalE += res.ismE;
     sumDiffuseE += res.diffuseE;
     sumStatReverbE += res.statReverbE;
-    sumTotalE += res.totalE;
+    if (res.directArrivalMs < minArrivalMs) minArrivalMs = res.directArrivalMs;
   }
 
-  const directSPL = sumDirectE > 0 ? 10 * Math.log10(sumDirectE) : 40;
+  // Classify direct & 1st-order ISM arrivals relative to earliest direct arrival (Haas 50 ms useful window)
+  const earlyCutoffMs = minArrivalMs + 50;
+  let usefulEarlyE = 0;
+  let lateArrivalsE = 0;
+  for (let i = 0; i < perSp.length; i++) {
+    const res = perSp[i];
+    if (res.directArrivalMs <= earlyCutoffMs) {
+      usefulEarlyE += res.directE;
+    } else {
+      lateArrivalsE += res.directE;
+    }
+    if (usePrecisionISM) {
+      for (let m = 0; m < res.ismArrivals.length; m++) {
+        const arr = res.ismArrivals[m];
+        if (arr.arrivalMs <= earlyCutoffMs) {
+          usefulEarlyE += arr.energy;
+        } else {
+          lateArrivalsE += arr.energy;
+        }
+      }
+    }
+  }
+
+  const effDirectE = coherentPhase ? sumDirectRe * sumDirectRe + sumDirectIm * sumDirectIm : sumDirectE;
+  const sumTotalE = coherentPhase
+    ? (sumDirectRe + (usePrecisionISM ? sumIsmRe : 0)) ** 2 +
+      (sumDirectIm + (usePrecisionISM ? sumIsmIm : 0)) ** 2 +
+      (usePrecisionISM ? sumDiffuseE : 0)
+    : sumDirectE + (usePrecisionISM ? sumIsmTotalE + sumDiffuseE : 0);
+
+  const directSPL = effDirectE > 0 ? 10 * Math.log10(effDirectE) : 40;
   const totalSPL = sumTotalE > 0 ? 10 * Math.log10(sumTotalE) : 40;
-  const totalReverbE = usePrecisionISM ? sumIsmEarlyE + sumIsmLateE + sumDiffuseE : sumStatReverbE;
+  const totalReverbE = usePrecisionISM ? sumIsmTotalE + sumDiffuseE : sumStatReverbE;
   const drRatioDb =
     sumDirectE > 0 && totalReverbE > 0
       ? Number(Math.max(-20, Math.min(25, 10 * Math.log10(sumDirectE / totalReverbE))).toFixed(1))
       : 0;
-  const usefulEarlyE = usePrecisionISM ? sumDirectE + sumIsmEarlyE : sumDirectE;
-  const lateTailE = usePrecisionISM ? sumIsmLateE + sumDiffuseE : sumStatReverbE;
-  const sti = computePointSTI(usefulEarlyE, lateTailE, roomField.rt60Sec, roomField.ambientNoiseDb);
+  const lateTailE = (usePrecisionISM ? sumDiffuseE : sumStatReverbE) + lateArrivalsE;
+  const outBands = new Float64Array(7);
+  const sti = computePointSTI7BandFast(usefulEarlyE, lateTailE, roomField.sti7, outBands);
 
-  return { directSPL, totalSPL, drRatioDb, sti };
+  return { directSPL, totalSPL, drRatioDb, sti, stiOctave7: arrayToOctaveRecord(outBands) };
 }
 
 /**
@@ -660,19 +980,23 @@ export function computePointSPL(
   catalog: SpeakerModel[],
   freqKey: FreqBand,
   pillars: PillarCoord[],
-  ismContext?: { room: RoomConfig; materials?: MaterialSelection }
+  ismContext?: { room: RoomConfig; materials?: MaterialSelection },
+  coherentPhase = false
 ): number {
   if (!speakersList || speakersList.length === 0) return 40;
 
   const { dirFactor, airAbs } = getFreqAcousticsParams(freqKey);
   const roomField = ismContext ? getRoomFieldContext(ismContext.room, ismContext.materials, freqKey) : null;
   let totalEnergy = 0;
+  let sumRe = 0;
+  let sumIm = 0;
+  let sumDiffuseE = 0;
 
   for (let i = 0; i < speakersList.length; i++) {
     const sp = speakersList[i];
     const model = catalog.find((m) => m.id === sp.modelId) || catalog[0];
     if (!model) continue;
-    totalEnergy += evaluateSpeakerContribution(
+    const res = evaluateSpeakerContribution(
       px,
       py,
       pz,
@@ -684,15 +1008,27 @@ export function computePointSPL(
       airAbs,
       roomField,
       Boolean(ismContext),
-      false
-    ).totalE;
+      false,
+      coherentPhase
+    );
+    if (coherentPhase) {
+      sumRe += res.directRe + (ismContext ? res.ismRe : 0);
+      sumIm += res.directIm + (ismContext ? res.ismIm : 0);
+      if (ismContext) sumDiffuseE += res.diffuseE;
+    } else {
+      totalEnergy += res.totalE;
+    }
+  }
+
+  if (coherentPhase) {
+    totalEnergy = sumRe * sumRe + sumIm * sumIm + sumDiffuseE;
   }
 
   return totalEnergy > 0 ? 10 * Math.log10(totalEnergy) : 40;
 }
 
 /**
- * White-box single-point SPL / D/R / STI calculation breakdown using the exact same solver kernel as computePointSPL.
+ * White-box single-point SPL / D/R / 7-band STI calculation breakdown using the exact same solver kernel as computePointSPL.
  * Allows engineers & clients to hand-verify every single term with a pocket calculator.
  */
 export function computePointSPLBreakdown(
@@ -704,18 +1040,23 @@ export function computePointSPLBreakdown(
   freqKey: FreqBand,
   pillars: PillarCoord[],
   ismContext?: { room: RoomConfig; materials?: MaterialSelection },
-  fallbackRoom?: { room: RoomConfig; materials?: MaterialSelection }
+  fallbackRoom?: { room: RoomConfig; materials?: MaterialSelection },
+  coherentPhase = false
 ): PointSPLBreakdownResult {
   const { dirFactor, airAbs } = getFreqAcousticsParams(freqKey);
   const ctxForField = ismContext || fallbackRoom;
   const roomField = ctxForField ? getRoomFieldContext(ctxForField.room, ctxForField.materials, freqKey) : null;
 
   let sumDirectE = 0;
-  let sumIsmEarlyE = 0;
-  let sumIsmLateE = 0;
+  let sumDirectRe = 0;
+  let sumDirectIm = 0;
+  let sumIsmRe = 0;
+  let sumIsmIm = 0;
+  let sumIsmTotalE = 0;
   let sumDiffuseE = 0;
   let sumStatReverbE = 0;
-  let sumTotalE = 0;
+  let minArrivalMs = Infinity;
+  const perSp: Array<ReturnType<typeof evaluateSpeakerContribution>> = [];
   const breakdownList: SpeakerPointBreakdown[] = [];
 
   for (let i = 0; i < speakersList.length; i++) {
@@ -734,34 +1075,67 @@ export function computePointSPLBreakdown(
       airAbs,
       roomField,
       Boolean(ismContext),
-      true
+      true,
+      coherentPhase
     );
+    perSp.push(res);
     sumDirectE += res.directE;
-    sumIsmEarlyE += res.ismEarlyE;
-    sumIsmLateE += res.ismLateE;
+    sumDirectRe += res.directRe;
+    sumDirectIm += res.directIm;
+    sumIsmRe += res.ismRe;
+    sumIsmIm += res.ismIm;
+    sumIsmTotalE += res.ismE;
     sumDiffuseE += res.diffuseE;
     sumStatReverbE += res.statReverbE;
-    sumTotalE += res.totalE;
+    if (res.directArrivalMs < minArrivalMs) minArrivalMs = res.directArrivalMs;
     if (res.detail) breakdownList.push(res.detail);
   }
 
-  const totalDirectSPL = sumDirectE > 0 ? 10 * Math.log10(sumDirectE) : 40;
-  const totalEarlyE = sumDirectE + (ismContext ? sumIsmEarlyE : 0);
-  const totalEarlySPL = totalEarlyE > 0 ? 10 * Math.log10(totalEarlyE) : 40;
+  const earlyCutoffMs = minArrivalMs + 50;
+  let usefulEarlyE = 0;
+  let lateArrivalsE = 0;
+  for (let i = 0; i < perSp.length; i++) {
+    const res = perSp[i];
+    if (res.directArrivalMs <= earlyCutoffMs) {
+      usefulEarlyE += res.directE;
+    } else {
+      lateArrivalsE += res.directE;
+    }
+    if (ismContext) {
+      for (let m = 0; m < res.ismArrivals.length; m++) {
+        const arr = res.ismArrivals[m];
+        if (arr.arrivalMs <= earlyCutoffMs) {
+          usefulEarlyE += arr.energy;
+        } else {
+          lateArrivalsE += arr.energy;
+        }
+      }
+    }
+  }
+
+  const effDirectE = coherentPhase ? sumDirectRe * sumDirectRe + sumDirectIm * sumDirectIm : sumDirectE;
+  const sumTotalE = coherentPhase
+    ? (sumDirectRe + (ismContext ? sumIsmRe : 0)) ** 2 +
+      (sumDirectIm + (ismContext ? sumIsmIm : 0)) ** 2 +
+      (ismContext ? sumDiffuseE : 0)
+    : sumDirectE + (ismContext ? sumIsmTotalE + sumDiffuseE : 0);
+
+  const totalDirectSPL = effDirectE > 0 ? 10 * Math.log10(effDirectE) : 40;
+  const totalEarlySPL = usefulEarlyE > 0 ? 10 * Math.log10(usefulEarlyE) : 40;
   const totalDiffuseSPL = sumDiffuseE > 0 ? 10 * Math.log10(sumDiffuseE) : 0;
   const totalCombinedSPL = sumTotalE > 0 ? 10 * Math.log10(sumTotalE) : 40;
 
-  const totalReverbE = ismContext ? sumIsmEarlyE + sumIsmLateE + sumDiffuseE : sumStatReverbE;
+  const totalReverbE = ismContext ? sumIsmTotalE + sumDiffuseE : sumStatReverbE;
   const drRatioDb =
     sumDirectE > 0 && totalReverbE > 0
       ? Number(Math.max(-20, Math.min(25, 10 * Math.log10(sumDirectE / totalReverbE))).toFixed(1))
       : 0;
-  const usefulEarlyE = ismContext ? sumDirectE + sumIsmEarlyE : sumDirectE;
-  const lateTailE = ismContext ? sumIsmLateE + sumDiffuseE : sumStatReverbE;
+  const lateTailE = (ismContext ? sumDiffuseE : sumStatReverbE) + lateArrivalsE;
   const ambientNoiseDb = roomField?.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB;
+  const outBands = new Float64Array(7);
   const sti =
     speakersList.length > 0 && roomField
-      ? Number(computePointSTI(usefulEarlyE, lateTailE, roomField.rt60Sec, ambientNoiseDb).toFixed(2))
+      ? Number(computePointSTI7BandFast(usefulEarlyE, lateTailE, roomField.sti7, outBands).toFixed(2))
       : 0;
 
   return {
@@ -770,6 +1144,7 @@ export function computePointSPLBreakdown(
     z: Number(pz.toFixed(2)),
     freq: freqKey,
     useISM: Boolean(ismContext),
+    coherentPhase,
     airAbsCoeff: airAbs,
     dirFactor,
     ambientNoiseDb,
@@ -780,6 +1155,7 @@ export function computePointSPLBreakdown(
     ismNetGainDb: Number((totalCombinedSPL - totalDirectSPL).toFixed(2)),
     drRatioDb,
     sti,
+    stiOctave7: speakersList.length > 0 && roomField ? arrayToOctaveRecord(outBands) : { ...EMPTY_STI_OCTAVE7 },
     speakers: breakdownList
   };
 }
@@ -808,7 +1184,26 @@ export function computeRT60(room: RoomConfig, materials: MaterialSelection) {
     rt[b] = Math.max(0.18, Math.min(4.5, (0.161 * V) / denom));
   });
 
-  return { rt, alphas, V, S };
+  const ceil7 = interpolateMaterialAlpha7(mCeil.alpha);
+  const wall7 = interpolateMaterialAlpha7(mWall.alpha);
+  const floor7 = interpolateMaterialAlpha7(mFloor.alpha);
+  const rtOctave7: Record<OctaveBand7, number> = {
+    125: 0.8,
+    250: rt[250],
+    500: 0.75,
+    1000: rt[1000],
+    2000: 0.65,
+    4000: rt[4000],
+    8000: 0.55
+  };
+  for (let k = 0; k < 7; k++) {
+    const band = OCTAVE_BANDS_7[k];
+    const ab = (sCeil * ceil7[k] + sWall * wall7[k] + sFloor * floor7[k]) / S;
+    const denom = -S * Math.log(Math.max(0.02, 1 - ab)) + 4 * AIR_M_7[k] * V;
+    rtOctave7[band] = Number(Math.max(0.18, Math.min(4.5, (0.161 * V) / denom)).toFixed(3));
+  }
+
+  return { rt, rtOctave7, alphas, V, S };
 }
 
 interface PreparedImageSource {
@@ -963,6 +1358,11 @@ function evalPreparedSpeakerTotalEnergy(
   return totalE;
 }
 
+const MAX_SCRATCH_PATHS = 512;
+const pathEnergyScratch = new Float64Array(MAX_SCRATCH_PATHS);
+const pathArrivalScratch = new Float64Array(MAX_SCRATCH_PATHS);
+const bandOutScratch = new Float64Array(7);
+
 export function evaluateLayout(
   room: RoomConfig,
   speakersList: PlacedSpeaker[],
@@ -972,9 +1372,10 @@ export function evaluateLayout(
   usePrecisionISM = false,
   materials?: MaterialSelection,
   computeStiMap = false,
-  gridResolution?: { gw: number; gh: number }
+  gridResolution?: { gw: number; gh: number },
+  coherentPhase = false
 ) {
-  const { L, W, He } = room;
+  const { L, W } = room;
   const pillars = getPillarCoords(room);
   const gw = gridResolution?.gw ?? 96;
   const gh = gridResolution?.gh ?? 64;
@@ -985,11 +1386,29 @@ export function evaluateLayout(
   let sumDr = 0;
   let count = 0;
   let inRange = 0;
+  const stiBandSums = new Float64Array(7);
 
-  const stageCutX = -L / 2 + Math.min(2.4, L * 0.15);
+  const stageCutX = getStageCutX(room);
+  const audDepth = Math.max(0.5, L / 2 - stageCutX);
+  const sideThreshZ = W * 0.35;
   const audienceVals: number[] = [];
+
+  // Precompute listening ear height per X column (handles stepped/raked seating with zero per-cell overhead)
+  const colX = new Float64Array(gw);
+  const colHe = new Float64Array(gw);
+  for (let i = 0; i < gw; i++) {
+    const x = -L / 2 + ((i + 0.5) / gw) * L;
+    colX[i] = x;
+    colHe[i] = getListeningHeightAtX(room, x);
+  }
+
+  // Multi-zone accumulators (0: front, 1: center, 2: rear, 3: sides)
+  const zoneVals: number[][] = [[], [], [], []];
+  const zoneStiSum = [0, 0, 0, 0];
+
   const { dirFactor, airAbs } = getFreqAcousticsParams(freq);
   const roomField = usePrecisionISM || computeStiMap ? getRoomFieldContext(room, materials, freq) : null;
+  const twoPiF = 2 * Math.PI * getAnalysisFreqHz(freq);
 
   const preps: PreparedSpeakerEval[] = [];
   for (let s = 0; s < speakersList.length; s++) {
@@ -1000,12 +1419,14 @@ export function evaluateLayout(
   }
 
   const numPreps = preps.length;
-  const earlyDistThresh = (50 * SPEED_OF_SOUND) / 1000; // 17.15m path delta for 50ms early cutoff
+  const invSpeedMs = 1000 / SPEED_OF_SOUND;
 
   for (let j = 0; j < gh; j++) {
     const z = -W / 2 + ((j + 0.5) / gh) * W;
+    const isSide = Math.abs(z) > sideThreshZ;
     for (let i = 0; i < gw; i++) {
-      const x = -L / 2 + ((i + 0.5) / gw) * L;
+      const x = colX[i];
+      const listenY = colHe[i];
       const cellIdx = j * gw + i;
 
       if (numPreps === 0) {
@@ -1015,20 +1436,26 @@ export function evaluateLayout(
       }
 
       let sumDirectE = 0;
-      let sumIsmEarlyE = 0;
-      let sumIsmLateE = 0;
+      let sumIsmTotalE = 0;
       let sumDiffuseE = 0;
       let sumStatReverbE = 0;
       let sumTotalE = 0;
+      let sumRe = 0;
+      let sumIm = 0;
+      let minArrivalMs = Infinity;
+      let pathCount = 0;
 
       for (let s = 0; s < numPreps; s++) {
         const prep = preps[s];
         const sp = prep.sp;
+        const dspDelayMs = Math.max(0, sp.delayMs ?? 0);
         const dx = x - sp.x;
-        const dy = He - sp.y;
+        const dy = listenY - sp.y;
         const dz = z - sp.z;
         const rRaw = Math.sqrt(dx * dx + dy * dy + dz * dz);
         const r = rRaw < 0.35 ? 0.35 : rRaw;
+        const directArrMs = r * invSpeedMs + dspDelayMs;
+        if (directArrMs < minArrivalMs) minArrivalMs = directArrMs;
 
         const dirAtten = evalDirectivityFast(dx, dy, dz, prep);
         const shadowAtten = pillars.length > 0 ? computePillarShadowAtten(sp.x, sp.z, x, z, pillars, freq) : 0;
@@ -1038,33 +1465,60 @@ export function evaluateLayout(
         sumDirectE += directE;
         sumStatReverbE += prep.statReverbE;
 
+        if (computeStiMap && pathCount < MAX_SCRATCH_PATHS) {
+          pathEnergyScratch[pathCount] = directE;
+          pathArrivalScratch[pathCount] = directArrMs;
+          pathCount++;
+        }
+
+        if (coherentPhase) {
+          const ampD = Math.sqrt(directE);
+          const phiD = -twoPiF * (directArrMs * 0.001);
+          sumRe += ampD * Math.cos(phiD);
+          sumIm += ampD * Math.sin(phiD);
+        }
+
         const images = prep.images;
         if (images) {
-          let ismEarly = 0;
-          let ismLate = 0;
+          let ismSum = 0;
           for (let m = 0; m < 6; m++) {
             const im = images[m];
             const vx = x - im.ix;
-            const vy = He - im.iy;
+            const vy = listenY - im.iy;
             const vz = z - im.iz;
             const irRaw = Math.sqrt(vx * vx + vy * vy + vz * vz);
             const ir = irRaw < 0.6 ? 0.6 : irRaw;
             const imgDirAtten = evalDirectivityFast(vx * im.fx, vy * im.fy, vz * im.fz, prep);
             const imgSPL = prep.refSPL - 20 * Math.log10(ir) - airAbs * ir - imgDirAtten + im.reflDb;
             const contribE = Math.exp(imgSPL * LN10_OVER_10);
-            if (ir - r <= earlyDistThresh) {
-              ismEarly += contribE;
-            } else {
-              ismLate += contribE;
+            const imgArrMs = ir * invSpeedMs + dspDelayMs;
+            ismSum += contribE;
+
+            if (computeStiMap && pathCount < MAX_SCRATCH_PATHS) {
+              pathEnergyScratch[pathCount] = contribE;
+              pathArrivalScratch[pathCount] = imgArrMs;
+              pathCount++;
+            }
+
+            if (coherentPhase) {
+              const ampI = Math.sqrt(contribE);
+              const phiI = -twoPiF * (imgArrMs * 0.001);
+              sumRe += ampI * Math.cos(phiI);
+              sumIm += ampI * Math.sin(phiI);
             }
           }
-          sumIsmEarlyE += ismEarly;
-          sumIsmLateE += ismLate;
+          sumIsmTotalE += ismSum;
           sumDiffuseE += prep.diffuseE;
-          sumTotalE += directE + ismEarly + ismLate + prep.diffuseE;
-        } else {
+          if (!coherentPhase) {
+            sumTotalE += directE + ismSum + prep.diffuseE;
+          }
+        } else if (!coherentPhase) {
           sumTotalE += directE;
         }
+      }
+
+      if (coherentPhase) {
+        sumTotalE = sumRe * sumRe + sumIm * sumIm + (usePrecisionISM ? sumDiffuseE : 0);
       }
 
       const spl = sumTotalE > 0 ? 10 * Math.log10(sumTotalE) : 40;
@@ -1072,24 +1526,43 @@ export function evaluateLayout(
 
       let pointSti = 0;
       let pointDr = 0;
+      const inAudience = x >= stageCutX;
       if (computeStiMap && roomField) {
-        const totalReverbE = usePrecisionISM ? sumIsmEarlyE + sumIsmLateE + sumDiffuseE : sumStatReverbE;
+        const totalReverbE = usePrecisionISM ? sumIsmTotalE + sumDiffuseE : sumStatReverbE;
         pointDr =
           sumDirectE > 0 && totalReverbE > 0
             ? Math.max(-20, Math.min(25, 10 * Math.log10(sumDirectE / totalReverbE)))
             : 0;
-        const usefulEarlyE = usePrecisionISM ? sumDirectE + sumIsmEarlyE : sumDirectE;
-        const lateTailE = usePrecisionISM ? sumIsmLateE + sumDiffuseE : sumStatReverbE;
-        pointSti = computePointSTI(usefulEarlyE, lateTailE, roomField.rt60Sec, roomField.ambientNoiseDb);
+
+        const earlyCutoffMs = minArrivalMs + 50;
+        let usefulEarlyE = 0;
+        let lateArrivalsE = 0;
+        for (let p = 0; p < pathCount; p++) {
+          if (pathArrivalScratch[p] <= earlyCutoffMs) {
+            usefulEarlyE += pathEnergyScratch[p];
+          } else {
+            lateArrivalsE += pathEnergyScratch[p];
+          }
+        }
+        const lateTailE = (usePrecisionISM ? sumDiffuseE : sumStatReverbE) + lateArrivalsE;
+        pointSti = computePointSTI7BandFast(usefulEarlyE, lateTailE, roomField.sti7, inAudience ? bandOutScratch : undefined);
         if (stiGrid) stiGrid[cellIdx] = pointSti;
+        if (inAudience) {
+          for (let b = 0; b < 7; b++) stiBandSums[b] += bandOutScratch[b];
+        }
       }
 
-      if (x >= stageCutX) {
+      if (inAudience) {
         audienceVals.push(spl);
         sum += spl;
         sumSti += pointSti;
         sumDr += pointDr;
         count++;
+
+        const tX = (x - stageCutX) / audDepth;
+        const zIdx = isSide ? 3 : tX < 0.3 ? 0 : tX <= 0.72 ? 1 : 2;
+        zoneVals[zIdx].push(spl);
+        zoneStiSum[zIdx] += pointSti;
       }
     }
   }
@@ -1107,7 +1580,60 @@ export function evaluateLayout(
   const uniformity = std * 1.45;
   const coveragePct = (inRange / Math.max(1, count)) * 100;
 
-  return { grid, stiGrid, gw, gh, avg, std, uniformity, coveragePct, avgSti, avgDr };
+  const stiOctave7: Record<OctaveBand7, number> = { ...EMPTY_STI_OCTAVE7 };
+  if (count > 0 && computeStiMap) {
+    for (let b = 0; b < 7; b++) {
+      stiOctave7[OCTAVE_BANDS_7[b]] = Number((stiBandSums[b] / count).toFixed(3));
+    }
+  }
+
+  const zoneMeta: Array<{ id: ZoneMetric['id']; label: string }> = [
+    { id: 'front', label: '前排区' },
+    { id: 'center', label: '中央主听区' },
+    { id: 'rear', label: '后排区' },
+    { id: 'sides', label: '侧翼边缘区' }
+  ];
+  const zones: ZoneMetric[] = zoneMeta.map((meta, idx) => {
+    const vals = zoneVals[idx];
+    const n = vals.length;
+    if (n === 0 || numPreps === 0) {
+      return {
+        id: meta.id,
+        label: meta.label,
+        avgSPL: 0,
+        uniformity: 0,
+        avgSti: 0,
+        coveragePct: 0,
+        sampleCount: n,
+        pass: false
+      };
+    }
+    let zSum = 0;
+    for (let k = 0; k < n; k++) zSum += vals[k];
+    const zAvg = zSum / n;
+    let zSq = 0;
+    let zIn = 0;
+    for (let k = 0; k < n; k++) {
+      const d = vals[k] - zAvg;
+      zSq += d * d;
+      if (Math.abs(vals[k] - targetSPL) <= 3.0) zIn++;
+    }
+    const zUni = Math.sqrt(zSq / n) * 1.45;
+    const zSti = computeStiMap ? zoneStiSum[idx] / n : 0;
+    const zCov = (zIn / n) * 100;
+    return {
+      id: meta.id,
+      label: meta.label,
+      avgSPL: Number(zAvg.toFixed(1)),
+      uniformity: Number(zUni.toFixed(1)),
+      avgSti: Number(zSti.toFixed(2)),
+      coveragePct: Number(zCov.toFixed(0)),
+      sampleCount: n,
+      pass: Math.abs(zAvg - targetSPL) <= 3.5 && zUni <= 3.5 && (!computeStiMap || zSti >= 0.55)
+    };
+  });
+
+  return { grid, stiGrid, gw, gh, avg, std, uniformity, coveragePct, avgSti, avgDr, stiOctave7, zones };
 }
 
 export function simulateAcousticState(
@@ -1117,10 +1643,22 @@ export function simulateAcousticState(
   catalog: SpeakerModel[],
   freq: FreqBand,
   targetSPL: number,
-  usePrecisionISM = false
+  usePrecisionISM = false,
+  coherentPhase = false
 ): AcousticMetrics {
-  const evalRes = evaluateLayout(room, speakersList, catalog, freq, targetSPL, usePrecisionISM, materials, true);
-  const { rt, alphas, V } = computeRT60(room, materials);
+  const evalRes = evaluateLayout(
+    room,
+    speakersList,
+    catalog,
+    freq,
+    targetSPL,
+    usePrecisionISM,
+    materials,
+    true,
+    undefined,
+    coherentPhase
+  );
+  const { rt, rtOctave7, alphas, V } = computeRT60(room, materials);
   const ambientNoiseDb = room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB;
 
   return {
@@ -1128,16 +1666,20 @@ export function simulateAcousticState(
     uniformity: speakersList.length ? evalRes.uniformity : 0,
     coveragePct: speakersList.length ? evalRes.coveragePct : 0,
     rt60: rt,
+    rt60Octave7: rtOctave7,
     alphas,
     V,
     sti: speakersList.length ? evalRes.avgSti : 0,
+    stiOctave7: speakersList.length ? evalRes.stiOctave7 : { ...EMPTY_STI_OCTAVE7 },
     gridW: evalRes.gw,
     gridH: evalRes.gh,
     splGrid: evalRes.grid,
     stiGrid: evalRes.stiGrid,
     drRatioDb: speakersList.length ? Number(evalRes.avgDr.toFixed(1)) : 0,
     ambientNoiseDb,
-    engineMode: usePrecisionISM ? 'ISM_HYBRID' : 'DIRECT_FAST'
+    engineMode: usePrecisionISM ? 'ISM_HYBRID' : 'DIRECT_FAST',
+    coherentPhase,
+    zones: evalRes.zones
   };
 }
 
@@ -1284,6 +1826,7 @@ export function generateMainPALayout(
   const roomField = useISM ? getRoomFieldContext(room, mats, freq) : null;
 
   const sampleXs: number[] = [];
+  const sampleYs: number[] = [];
   const sampleZs: number[] = [];
   for (let j = 0; j < searchGh; j++) {
     const z = -W / 2 + ((j + 0.5) / searchGh) * W;
@@ -1291,6 +1834,7 @@ export function generateMainPALayout(
       const x = -L / 2 + ((i + 0.5) / searchGw) * L;
       if (x >= stageCutX) {
         sampleXs.push(x);
+        sampleYs.push(getListeningHeightAtX(room, x));
         sampleZs.push(z);
       }
     }
@@ -1305,7 +1849,7 @@ export function generateMainPALayout(
   for (let p = 0; p < nPts; p++) {
     let e = 0;
     for (let s = 0; s < staticPreps.length; s++) {
-      e += evalPreparedSpeakerTotalEnergy(sampleXs[p], room.He, sampleZs[p], staticPreps[s], pillars, airAbs);
+      e += evalPreparedSpeakerTotalEnergy(sampleXs[p], sampleYs[p], sampleZs[p], staticPreps[s], pillars, airAbs);
     }
     staticBaseEnergy[p] = e;
   }
@@ -1323,11 +1867,12 @@ export function generateMainPALayout(
       let sum = 0;
       for (let p = 0; p < nPts; p++) {
         const px = sampleXs[p];
+        const py = sampleYs[p];
         const pz = sampleZs[p];
         const totalE =
           staticBaseEnergy[p] +
-          evalPreparedSpeakerTotalEnergy(px, room.He, pz, prepL, pillars, airAbs) +
-          evalPreparedSpeakerTotalEnergy(px, room.He, pz, prepR, pillars, airAbs);
+          evalPreparedSpeakerTotalEnergy(px, py, pz, prepL, pillars, airAbs) +
+          evalPreparedSpeakerTotalEnergy(px, py, pz, prepR, pillars, airAbs);
         const spl = totalE > 0 ? 10 * Math.log10(totalE) : 40;
         splScratch[p] = spl;
         sum += spl;
@@ -1356,8 +1901,9 @@ export function generateMainPALayout(
   list.forEach((s) => {
     s.gain = Number((s.gain + shift).toFixed(1));
   });
+  const alignedList = autoAlignSpeakerDelays(list, 5);
 
-  return { speakers: list, bestTilt, bestPan };
+  return { speakers: alignedList, bestTilt, bestPan };
 }
 
 export function generateThreeTierProposals(
@@ -1492,7 +2038,7 @@ export function computeDiagnostics(
         id: 'diag-blind',
         type: 'blind',
         x: bx,
-        y: He,
+        y: getListeningHeightAtX(room, bx),
         z: bz,
         title: `声压盲区 ${diff.toFixed(1)} dB`,
         desc: '局部偏弱，建议在盲区上方增设延时补声音箱',
@@ -1590,7 +2136,7 @@ export function buildClientVerdict(metrics: AcousticMetrics, targetSPL: number, 
     }
   ];
 
-  const clientPitch = `本方案依据 GB/T 28049-2011 经 3D 物理声场仿真验证（${metrics.engineMode === 'ISM_HYBRID' ? 'ISM 指向性一阶镜像反射 + 扩散混响场精算模式' : '直达声场 + 艾润混响模式'}，本底噪声 ${metrics.ambientNoiseDb} dBA）：配置 ${speakerCount} 只扬声器，平均声压 ${metrics.avgSPL.toFixed(1)} dB，全场不均匀度 ±${metrics.uniformity.toFixed(1)} dB，逐点平均直达/混响比 D/R ${metrics.drRatioDb > 0 ? '+' : ''}${metrics.drRatioDb} dB，1kHz 混响时间 ${metrics.rt60[1000].toFixed(2)} s，IEC MTF 语言传输指数 STI ${metrics.sti.toFixed(2)}。`;
+  const clientPitch = `本方案依据 GB/T 28049-2011 经 3D 物理声场仿真验证（${metrics.engineMode === 'ISM_HYBRID' ? 'ISM 指向性一阶镜像反射 + 扩散混响场精算' : '直达声场 + 艾润混响'}${metrics.coherentPhase ? ' · 相干相位干涉模式' : ''}，本底噪声 ${metrics.ambientNoiseDb} dBA）：配置 ${speakerCount} 只扬声器，平均声压 ${metrics.avgSPL.toFixed(1)} dB，全场不均匀度 ±${metrics.uniformity.toFixed(1)} dB，逐点平均直达/混响比 D/R ${metrics.drRatioDb > 0 ? '+' : ''}${metrics.drRatioDb} dB，1kHz 混响时间 ${metrics.rt60[1000].toFixed(2)} s，7倍频带 IEC 60268-16 语言传输指数 STI ${metrics.sti.toFixed(2)}。`;
 
   return { grade, headline, bullets, clientPitch };
 }

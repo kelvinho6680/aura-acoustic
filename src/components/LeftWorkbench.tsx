@@ -4,6 +4,7 @@ import { MATERIAL_CATALOG, ROOM_TEMPLATES } from '../data/catalog';
 import { DEFAULT_AMBIENT_NOISE_DB } from '../engine/acoustics';
 import { formatCurrency } from '../engine/bomEngine';
 import { hasUsableMeasuredPolar } from '../engine/polarParser';
+import { VenueIllustration } from './VenueIllustration';
 import type {
   AcousticMetrics,
   BrandConfig,
@@ -62,8 +63,10 @@ export function LeftWorkbench({
   onOpenOemCatalog
 }: LeftWorkbenchProps) {
   const [activeTab, setActiveTab] = useState<LeftTab>('room');
-  const [drawerOpen, setDrawerOpen] = useState(true);
-  const accent = brand.accentColor;
+  // Collapsed at startup on mobile/tablet (< 1024px) so the 3D room opens unobstructed
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
+  );
 
   const handleRailClick = (tab: LeftTab) => {
     if (tab === activeTab && drawerOpen) {
@@ -71,6 +74,16 @@ export function LeftWorkbench({
     } else {
       setActiveTab(tab);
       setDrawerOpen(true);
+    }
+  };
+
+  const accent = brand.accentColor;
+
+  const handlePickTemplate = (tplId: string) => {
+    onSelectTemplate(tplId);
+    // Auto-close only on mobile/tablet (< 1024px); desktop keeps the panel open for continuous editing
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setDrawerOpen(false);
     }
   };
 
@@ -82,9 +95,9 @@ export function LeftWorkbench({
   ];
 
   return (
-    <aside className="no-print fixed top-[68px] left-3 bottom-[112px] z-30 flex items-start gap-2.5 pointer-events-none">
-      {/* Narrow Icon Rail */}
-      <div className="w-[62px] glass-panel rounded-2xl py-2 flex flex-col items-center gap-1.5 pointer-events-auto">
+    <aside className="no-print fixed top-[64px] sm:top-[68px] left-2 sm:left-3 bottom-[104px] lg:bottom-[152px] z-30 flex items-start gap-2 sm:gap-2.5 pointer-events-none">
+      {/* Narrow Icon Rail with Clear Brand Accent Active State */}
+      <div className="w-[48px] sm:w-[60px] glass-panel rounded-2xl py-1.5 sm:py-2 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-auto shrink-0">
         {railItems.map((item) => {
           const Icon = item.icon;
           const active = drawerOpen && activeTab === item.id;
@@ -94,15 +107,21 @@ export function LeftWorkbench({
               onClick={() => handleRailClick(item.id)}
               style={
                 active
-                  ? { color: accent, backgroundColor: `${accent}1f`, borderColor: `${accent}99` }
+                  ? {
+                      backgroundColor: `${accent}1f`,
+                      borderColor: `${accent}70`,
+                      color: accent
+                    }
                   : undefined
               }
-              className={`w-[50px] h-[52px] rounded-xl flex flex-col items-center justify-center gap-1 border transition ${
-                active ? '' : 'text-[#9CA3AF] hover:text-white hover:bg-[#181C20] border-transparent'
+              className={`w-[40px] h-[44px] sm:w-[48px] sm:h-[50px] rounded-xl flex flex-col items-center justify-center gap-0.5 sm:gap-1 border transition cursor-pointer ${
+                active
+                  ? 'shadow-[0_0_16px_rgba(0,229,153,0.12)]'
+                  : 'text-[#8B929E] hover:text-white hover:bg-white/[0.06] border-transparent'
               }`}
             >
-              <Icon className="w-[18px] h-[18px]" />
-              <span className="text-[11px] font-medium">{item.label}</span>
+              <Icon className="w-4 h-4 sm:w-[17px] sm:h-[17px]" />
+              <span className="text-[10px] sm:text-[11px] font-semibold leading-none">{item.label}</span>
             </button>
           );
         })}
@@ -110,12 +129,12 @@ export function LeftWorkbench({
 
       {/* Collapsible Secondary Drawer */}
       {drawerOpen && (
-        <div className="w-[304px] max-h-full glass-panel rounded-2xl pointer-events-auto flex flex-col overflow-hidden">
-          <div className="px-4 py-3 border-b border-white/12 flex items-center justify-between shrink-0">
-            <span className="font-semibold text-[14px] text-white tracking-wide">{TAB_TITLES[activeTab]}</span>
+        <div className="w-[min(304px,calc(100vw-68px))] max-h-full glass-panel rounded-2xl pointer-events-auto flex flex-col overflow-hidden shadow-2xl">
+          <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
+            <span className="font-semibold text-sm text-white tracking-wide">{TAB_TITLES[activeTab]}</span>
             <button
               onClick={() => setDrawerOpen(false)}
-              className="text-[#9CA3AF] hover:text-white p-1 rounded-lg hover:bg-[#181C20] transition"
+              className="text-[#9CA3AF] hover:text-white p-1 rounded-lg hover:bg-white/10 transition"
               title="收起面板"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -134,22 +153,26 @@ export function LeftWorkbench({
                       return (
                         <button
                           key={tpl.id}
-                          onClick={() => onSelectTemplate(tpl.id)}
+                          onClick={() => handlePickTemplate(tpl.id)}
                           style={
                             active
-                              ? { backgroundColor: `${accent}1c`, borderColor: `${accent}88` }
+                              ? {
+                                  backgroundColor: `${accent}18`,
+                                  borderColor: `${accent}75`
+                                }
                               : undefined
                           }
-                          className={`text-left p-2.5 rounded-xl border transition ${
+                          className={`text-left p-2 rounded-xl border transition cursor-pointer ${
                             active
-                              ? ''
-                              : 'bg-[#0F1215] border-white/15 hover:bg-[#181C20] hover:border-white/30'
+                              ? 'text-white shadow-[0_0_14px_rgba(0,229,153,0.08)]'
+                              : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.08] hover:border-white/25'
                           }`}
                         >
-                          <div className="text-[13px] font-medium text-white truncate">{tpl.name}</div>
+                          <VenueIllustration sceneType={tpl.id} active={active} accent={accent} compact />
+                          <div className="text-[12px] font-semibold text-white truncate px-0.5">{tpl.name}</div>
                           <div
                             style={active ? { color: accent } : undefined}
-                            className={`font-mono-num text-[11px] mt-0.5 ${active ? '' : 'text-[#9CA3AF]'}`}
+                            className={`font-mono-num text-[10px] mt-0.5 px-0.5 ${active ? 'font-medium' : 'text-[#9CA3AF]'}`}
                           >
                             {tpl.L}×{tpl.W}×{tpl.H}m
                           </div>
@@ -163,9 +186,7 @@ export function LeftWorkbench({
                   <div>
                     <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9CA3AF]">房间长度 (L)</span>
-                      <span style={{ color: accent }} className="font-mono-num font-medium">
-                        {room.L.toFixed(1)} m
-                      </span>
+                      <span className="font-mono-num font-medium text-white">{room.L.toFixed(1)} m</span>
                     </div>
                     <input
                       type="range"
@@ -180,9 +201,7 @@ export function LeftWorkbench({
                   <div>
                     <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9CA3AF]">房间宽度 (W)</span>
-                      <span style={{ color: accent }} className="font-mono-num font-medium">
-                        {room.W.toFixed(1)} m
-                      </span>
+                      <span className="font-mono-num font-medium text-white">{room.W.toFixed(1)} m</span>
                     </div>
                     <input
                       type="range"
@@ -197,9 +216,7 @@ export function LeftWorkbench({
                   <div>
                     <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9CA3AF]">房间净高 (H)</span>
-                      <span style={{ color: accent }} className="font-mono-num font-medium">
-                        {room.H.toFixed(1)} m
-                      </span>
+                      <span className="font-mono-num font-medium text-white">{room.H.toFixed(1)} m</span>
                     </div>
                     <input
                       type="range"
@@ -214,9 +231,7 @@ export function LeftWorkbench({
                   <div>
                     <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9CA3AF]">听音耳高 (He)</span>
-                      <span style={{ color: accent }} className="font-mono-num font-medium">
-                        {room.He.toFixed(2)} m
-                      </span>
+                      <span className="font-mono-num font-medium text-white">{room.He.toFixed(2)} m</span>
                     </div>
                     <input
                       type="range"
@@ -230,8 +245,31 @@ export function LeftWorkbench({
                   </div>
                   <div>
                     <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-[#9CA3AF]">阶梯听众席坡度</span>
+                      <span className="font-mono-num font-medium text-white">
+                        {(room.seatingRakeDeg ?? 0).toFixed(0)}°
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={15}
+                      step={1}
+                      value={room.seatingRakeDeg ?? 0}
+                      onChange={(e) => onRoomChange({ seatingRakeDeg: parseFloat(e.target.value) })}
+                      className="aura-slider"
+                    />
+                    <div className="flex justify-between text-[11px] text-[#6B7280] mt-1">
+                      <span>0° 平地</span>
+                      <span>6° 报告厅</span>
+                      <span>10° 阶梯</span>
+                      <span>15° 剧场</span>
+                    </div>
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1.5">
                       <span className="text-[#9CA3AF]">环境本底噪声</span>
-                      <span style={{ color: accent }} className="font-mono-num font-medium">
+                      <span className="font-mono-num font-medium text-white">
                         {room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB} dBA
                       </span>
                     </div>
@@ -244,11 +282,11 @@ export function LeftWorkbench({
                       onChange={(e) => onRoomChange({ ambientNoiseDb: parseInt(e.target.value, 10) })}
                       className="aura-slider"
                     />
-                    <div className="flex justify-between text-[10px] text-[#6B7280] mt-1">
+                    <div className="flex justify-between text-[11px] text-[#6B7280] mt-1">
                       <span>会议 35</span>
                       <span>报告厅 42</span>
                       <span>展厅 60</span>
-                      <span>嘈杂场馆 75+</span>
+                      <span>场馆 75+</span>
                     </div>
                   </div>
                 </div>
@@ -256,7 +294,7 @@ export function LeftWorkbench({
                 <div className="space-y-3 pt-3 border-t border-white/10">
                   <div className="flex items-center justify-between">
                     <span className="text-xs text-[#9CA3AF]">吊顶造型</span>
-                    <div className="flex bg-[#0F1215] p-0.5 rounded-full border border-white/15">
+                    <div className="flex bg-[#0D1014] p-0.5 rounded-full border border-white/12">
                       {(
                         [
                           { id: 'flat', label: '平顶' },
@@ -266,8 +304,9 @@ export function LeftWorkbench({
                         <button
                           key={c.id}
                           onClick={() => onRoomChange({ ceilingType: c.id })}
-                          className={`px-3 py-1 rounded-full text-xs transition ${
-                            room.ceilingType === c.id ? 'bg-white text-black font-semibold' : 'text-[#9CA3AF] hover:text-white'
+                          style={room.ceilingType === c.id ? { backgroundColor: accent, color: '#000' } : undefined}
+                          className={`px-3 py-1 rounded-full text-xs transition cursor-pointer ${
+                            room.ceilingType === c.id ? 'font-semibold' : 'text-[#9CA3AF] hover:text-white'
                           }`}
                         >
                           {c.label}
@@ -312,7 +351,7 @@ export function LeftWorkbench({
                     <select
                       value={materials[item.key]}
                       onChange={(e) => onMaterialChange({ [item.key]: e.target.value })}
-                      className="w-full h-9 bg-[#0B0D0F] border border-white/16 rounded-xl px-2.5 text-xs text-white focus:outline-none focus:border-white/40"
+                      className="w-full h-9 bg-[#0B0D0F] border border-white/14 rounded-xl px-2.5 text-xs text-white focus:outline-none focus:border-white/35"
                     >
                       {item.options.map((m) => (
                         <option key={m.id} value={m.id}>
@@ -323,15 +362,13 @@ export function LeftWorkbench({
                   </div>
                 ))}
 
-                <div className="p-3 rounded-xl bg-[#0F1215] border border-white/10 space-y-2">
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10 space-y-2">
                   <div className="text-[11px] text-[#9CA3AF]">当前平均吸声系数 (ᾱ)</div>
                   <div className="grid grid-cols-3 gap-2 font-mono-num text-xs">
                     {([250, 1000, 4000] as const).map((band) => (
-                      <div key={band} className="bg-black/60 rounded-lg px-2 py-1.5 text-center border border-white/5">
+                      <div key={band} className="bg-black/50 rounded-lg px-2 py-1.5 text-center border border-white/6">
                         <div className="text-[10px] text-[#6B7280]">{band === 1000 ? '1kHz' : band === 4000 ? '4kHz' : '250Hz'}</div>
-                        <div style={{ color: accent }} className="font-semibold mt-0.5">
-                          {metrics.alphas[band].toFixed(2)}
-                        </div>
+                        <div className="font-semibold text-white mt-0.5">{metrics.alphas[band].toFixed(2)}</div>
                       </div>
                     ))}
                   </div>
@@ -346,11 +383,10 @@ export function LeftWorkbench({
                   <span className="text-xs text-[#9CA3AF]">当前品牌：{brand.brandName}</span>
                   <button
                     onClick={onOpenOemCatalog}
-                    style={{ color: accent }}
-                    className="text-xs font-medium hover:underline flex items-center gap-1"
+                    className="text-xs font-medium text-[#D1D5DB] hover:text-white flex items-center gap-1 transition"
                   >
-                    <Settings2 className="w-3 h-3" />
-                    编辑产品库
+                    <Settings2 className="w-3.5 h-3.5" />
+                    管理白标/产品库
                   </button>
                 </div>
 
@@ -358,18 +394,15 @@ export function LeftWorkbench({
                   {catalog.map((m) => (
                     <div
                       key={m.id}
-                      className="p-3 rounded-xl bg-[#0F1215] border border-white/12 hover:border-white/30 transition"
+                      className="p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-white/25 transition"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
                             <span className="text-[13px] font-semibold text-white truncate">{m.name}</span>
                             {hasUsableMeasuredPolar(m.polarData) && (
-                              <span
-                                style={{ color: accent, borderColor: `${accent}55`, backgroundColor: `${accent}16` }}
-                                className="shrink-0 text-[9px] px-1.5 py-0.5 rounded-full border font-mono-num"
-                              >
-                                已导入极坐标
+                              <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-num">
+                                实测极坐标
                               </span>
                             )}
                           </div>
@@ -377,7 +410,8 @@ export function LeftWorkbench({
                         </div>
                         <button
                           onClick={() => onAddSpeaker(m.id)}
-                          className="shrink-0 px-2.5 py-1 rounded-full bg-white hover:bg-[#E5E7EB] text-black text-xs font-semibold transition flex items-center gap-0.5"
+                          style={{ backgroundColor: accent }}
+                          className="shrink-0 px-2.5 py-1 rounded-full hover:brightness-110 text-black text-xs font-semibold transition flex items-center gap-0.5 cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
                           放置
@@ -385,10 +419,7 @@ export function LeftWorkbench({
                       </div>
                       <div className="flex items-center justify-between mt-2.5 font-mono-num text-[11px] text-[#9CA3AF]">
                         <div className="flex items-center gap-1.5">
-                          <span
-                            style={{ color: accent, borderColor: `${accent}44` }}
-                            className="px-1.5 py-0.5 rounded bg-black/70 border"
-                          >
+                          <span className="px-1.5 py-0.5 rounded bg-black/60 border border-white/12 text-[#D1D5DB]">
                             {m.covH}°×{m.covV}°
                           </span>
                           <span>{m.rmsWatts}W</span>
@@ -407,9 +438,7 @@ export function LeftWorkbench({
                 <div>
                   <div className="flex justify-between text-xs mb-1.5">
                     <span className="text-[#9CA3AF]">目标声压级</span>
-                    <span style={{ color: accent }} className="font-mono-num font-medium">
-                      {targetSPL} dB
-                    </span>
+                    <span className="font-mono-num font-medium text-white">{targetSPL} dB</span>
                   </div>
                   <input
                     type="range"
@@ -424,9 +453,7 @@ export function LeftWorkbench({
                 <div>
                   <div className="flex justify-between text-xs mb-1.5">
                     <span className="text-[#9CA3AF]">热力图透明度</span>
-                    <span style={{ color: accent }} className="font-mono-num font-medium">
-                      {Math.round(heatOpacity * 100)}%
-                    </span>
+                    <span className="font-mono-num font-medium text-white">{Math.round(heatOpacity * 100)}%</span>
                   </div>
                   <input
                     type="range"
@@ -451,7 +478,7 @@ export function LeftWorkbench({
                 <div className="pt-3 border-t border-white/10">
                   <button
                     onClick={onClearSpeakers}
-                    className="w-full h-9 rounded-full bg-[#0F1215] border border-red-500/40 text-red-400 hover:bg-red-500/15 text-xs font-medium transition"
+                    className="w-full h-9 rounded-full bg-white/[0.04] border border-red-500/35 text-red-400 hover:bg-red-500/15 text-xs font-medium transition"
                   >
                     清空全部音箱
                   </button>

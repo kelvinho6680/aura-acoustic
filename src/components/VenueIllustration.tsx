@@ -1,0 +1,177 @@
+interface VenueIllustrationProps {
+  sceneType: string;
+  active: boolean;
+  accent: string;
+  compact?: boolean;
+}
+
+/**
+ * Architectural vector illustrations for venue templates so users immediately
+ * recognize room layout, seating geometry, pillars, and acoustic throw patterns.
+ */
+export function VenueIllustration({ sceneType, active, accent, compact = false }: VenueIllustrationProps) {
+  const strokeMain = active ? accent : '#94A3B8';
+  const strokeSoft = active ? `${accent}66` : 'rgba(148,163,184,0.28)';
+  const fillSoft = active ? `${accent}1A` : 'rgba(148,163,184,0.08)';
+  const fillStrong = active ? `${accent}36` : 'rgba(148,163,184,0.18)';
+
+  return (
+    <div
+      style={
+        active
+          ? {
+              background: `radial-gradient(circle at 50% 20%, ${accent}1C, rgba(9,12,16,0.75) 75%)`,
+              borderColor: `${accent}45`
+            }
+          : undefined
+      }
+      className={`w-full rounded-xl border overflow-hidden flex items-center justify-center transition ${
+        compact ? 'h-[58px] mb-2' : 'h-[86px] mb-3'
+      } ${active ? '' : 'bg-[#0B0E13]/90 border-white/8'}`}
+    >
+      <svg viewBox="0 0 180 84" className="w-full h-full" fill="none" aria-hidden="true">
+        {/* Subtle architectural reference floor grid */}
+        <path
+          d="M16 68 L164 68 M28 56 L152 56 M40 44 L140 44 M54 32 L126 32"
+          stroke={strokeSoft}
+          strokeWidth="0.7"
+          strokeDasharray="2 3"
+        />
+
+        {sceneType === 'hall' && (
+          <g>
+            {/* Stage / Main Screen */}
+            <polygon points="44,12 136,12 146,28 34,28" fill={fillSoft} stroke={strokeMain} strokeWidth="1.2" />
+            <rect x="64" y="15" width="52" height="8" rx="1.5" fill={fillStrong} stroke={strokeMain} strokeWidth="1" />
+            {/* Left & Right Main Speakers + Acoustic Throw Arcs */}
+            <rect x="38" y="18" width="6" height="9" rx="1.2" fill={strokeMain} />
+            <rect x="136" y="18" width="6" height="9" rx="1.2" fill={strokeMain} />
+            <path d="M46 27 Q68 38 90 36" stroke={strokeMain} strokeWidth="1.2" strokeOpacity="0.85" />
+            <path d="M44 33 Q72 48 102 44" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.45" strokeDasharray="3 2" />
+            <path d="M134 27 Q112 38 90 36" stroke={strokeMain} strokeWidth="1.2" strokeOpacity="0.85" />
+            <path d="M136 33 Q108 48 78 44" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.45" strokeDasharray="3 2" />
+            {/* Audience Rows */}
+            {[42, 52, 62, 72].map((y, idx) => (
+              <g key={y}>
+                <rect x={38 - idx * 3} y={y} width={44 + idx * 2} height="5" rx="2" fill={fillStrong} stroke={strokeSoft} strokeWidth="0.8" />
+                <rect x={98 + idx} y={y} width={44 + idx * 2} height="5" rx="2" fill={fillStrong} stroke={strokeSoft} strokeWidth="0.8" />
+              </g>
+            ))}
+          </g>
+        )}
+
+        {sceneType === 'meeting' && (
+          <g>
+            {/* Room outline */}
+            <rect x="26" y="12" width="128" height="60" rx="8" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Front Display Screen */}
+            <rect x="66" y="10" width="48" height="4.5" rx="2" fill={strokeMain} />
+            {/* Executive Oval Conference Table */}
+            <rect x="52" y="28" width="76" height="30" rx="14" fill={fillStrong} stroke={strokeMain} strokeWidth="1.4" />
+            {/* Chairs around table */}
+            {[62, 78, 94, 110].map((cx) => (
+              <g key={cx}>
+                <circle cx={cx} cy={22} r="3.2" fill={fillSoft} stroke={strokeMain} strokeWidth="1" />
+                <circle cx={cx} cy={64} r="3.2" fill={fillSoft} stroke={strokeMain} strokeWidth="1" />
+              </g>
+            ))}
+            <circle cx={44} cy={43} r="3.4" fill={fillSoft} stroke={strokeMain} strokeWidth="1" />
+            <circle cx={136} cy={43} r="3.4" fill={fillSoft} stroke={strokeMain} strokeWidth="1" />
+            {/* Central Acoustic Focus Rings */}
+            <circle cx={90} cy={43} r="10" stroke={strokeMain} strokeWidth="1" strokeDasharray="2.5 2" strokeOpacity="0.8" />
+            <circle cx={90} cy={43} r="4" fill={strokeMain} fillOpacity="0.75" />
+          </g>
+        )}
+
+        {sceneType === 'banquet' && (
+          <g>
+            {/* Grand Hall Frame */}
+            <rect x="18" y="10" width="144" height="64" rx="6" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Front Stage */}
+            <rect x="58" y="12" width="64" height="10" rx="2" fill={fillStrong} stroke={strokeMain} strokeWidth="1.2" />
+            {/* Round Banquet Tables */}
+            {[
+              [44, 42],
+              [90, 42],
+              [136, 42],
+              [56, 61],
+              [124, 61]
+            ].map(([cx, cy]) => (
+              <g key={`${cx}-${cy}`}>
+                <circle cx={cx} cy={cy} r="9" fill={fillSoft} stroke={strokeSoft} strokeWidth="1.1" />
+                <circle cx={cx} cy={cy} r="3" fill={fillStrong} />
+              </g>
+            ))}
+            {/* 4 Distinct Structural Pillars (Highlights obstacle-aware acoustics) */}
+            {[
+              [67, 34],
+              [113, 34],
+              [67, 56],
+              [113, 56]
+            ].map(([px, py]) => (
+              <rect
+                key={`${px}-${py}`}
+                x={px - 3.5}
+                y={py - 3.5}
+                width="7"
+                height="7"
+                rx="1.5"
+                fill={strokeMain}
+                stroke="#090C10"
+                strokeWidth="1"
+              />
+            ))}
+          </g>
+        )}
+
+        {sceneType === 'retail' && (
+          <g>
+            {/* Open Gallery Floor */}
+            <rect x="20" y="12" width="140" height="60" rx="6" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Display Islands / Booths */}
+            <rect x="34" y="24" width="26" height="14" rx="2.5" fill={fillStrong} stroke={strokeSoft} strokeWidth="1" />
+            <rect x="120" y="24" width="26" height="14" rx="2.5" fill={fillStrong} stroke={strokeSoft} strokeWidth="1" />
+            <rect x="74" y="48" width="32" height="14" rx="2.5" fill={fillStrong} stroke={strokeSoft} strokeWidth="1" />
+            {/* Uniform Ceiling Speaker Dispersion Grid (4 Nodes) */}
+            {[
+              [52, 31],
+              [128, 31],
+              [52, 55],
+              [128, 55]
+            ].map(([cx, cy]) => (
+              <g key={`${cx}-${cy}`}>
+                <circle cx={cx} cy={cy} r="13" stroke={strokeMain} strokeWidth="0.9" strokeDasharray="3 2" strokeOpacity="0.65" />
+                <circle cx={cx} cy={cy} r="6.5" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.85" />
+                <circle cx={cx} cy={cy} r="2.6" fill={strokeMain} />
+              </g>
+            ))}
+          </g>
+        )}
+
+        {sceneType === 'auditorium' && (
+          <g>
+            {/* Side-section / Sloped Tiered Amphitheater View */}
+            <line x1="18" y1="70" x2="162" y2="70" stroke={strokeSoft} strokeWidth="1.2" />
+            {/* Front Stage & Screen Wall */}
+            <rect x="22" y="18" width="6" height="52" rx="1.5" fill={fillStrong} stroke={strokeMain} strokeWidth="1.2" />
+            <rect x="28" y="58" width="24" height="12" rx="1.5" fill={fillStrong} stroke={strokeSoft} strokeWidth="1" />
+            {/* Line Array Cluster at Front Ceiling */}
+            <rect x="34" y="18" width="6" height="14" rx="1.5" fill={strokeMain} />
+            {/* Long-throw Acoustic Coverage Beams to Back Tier */}
+            <polygon points="40,21 156,28 156,45 40,29" fill={fillSoft} />
+            <line x1="40" y1="22" x2="152" y2="30" stroke={strokeMain} strokeWidth="1.2" strokeOpacity="0.9" />
+            <line x1="40" y1="26" x2="148" y2="45" stroke={strokeMain} strokeWidth="1.1" strokeOpacity="0.65" strokeDasharray="3 2" />
+            <line x1="40" y1="30" x2="108" y2="57" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.45" strokeDasharray="2 2" />
+            {/* Stepped Tiered Seating Rising to Rear */}
+            <path
+              d="M58 70 L58 63 L76 63 L76 56 L94 56 L94 49 L112 49 L112 42 L130 42 L130 35 L156 35 L156 70 Z"
+              fill={fillStrong}
+              stroke={strokeMain}
+              strokeWidth="1.2"
+            />
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+}

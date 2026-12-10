@@ -12,6 +12,7 @@ import {
   X
 } from 'lucide-react';
 import { useState } from 'react';
+import { ModalShell } from './ModalShell';
 import { MATERIAL_CATALOG } from '../data/catalog';
 import { buildClientVerdict } from '../engine/acoustics';
 import { exportBomToCsv, formatCurrency, type BomCalculationResult } from '../engine/bomEngine';
@@ -72,8 +73,6 @@ export function BomProposalModal({
     new Date().toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
   );
 
-  if (!open) return null;
-
   const accent = brand.accentColor;
   const verdict = buildClientVerdict(metrics, targetSPL, bom.totalSpeakerCount);
   const ratio = pricing.discountPct / 100;
@@ -89,60 +88,66 @@ export function BomProposalModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/82 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 print:static print:p-0 print:bg-white">
-      <div className="glass-panel rounded-2xl w-full max-w-6xl border border-white/15 overflow-hidden flex flex-col max-h-[92vh] print-only-sheet">
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      panelClassName="max-w-6xl max-h-[92vh] print-only-sheet"
+      backdropClassName="p-2 sm:p-4 print:static print:p-0 print:bg-white"
+    >
         {/* Top Modal Header (Hidden on Print) */}
-        <div className="no-print px-5 py-3.5 border-b border-white/12 flex flex-wrap items-center justify-between gap-3">
+        <div className="no-print px-5 sm:px-6 py-4 border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <button
               onClick={() => setTab('bom')}
-              style={tab === 'bom' ? { backgroundColor: accent, color: '#000' } : undefined}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${
-                tab === 'bom' ? '' : 'bg-[#0F1215] text-[#D1D5DB] hover:text-white border border-white/15'
+              className={`px-4 py-2 rounded-full text-[13px] font-semibold flex items-center gap-1.5 transition ${
+                tab === 'bom'
+                  ? 'bg-white text-black'
+                  : 'bg-white/[0.05] text-[#D1D5DB] hover:text-white border border-white/12'
               }`}
             >
-              <Table2 className="w-3.5 h-3.5" />
-              自动配单与毛利报价
+              <Table2 className="w-4 h-4" />
+              自动配单与报价
             </button>
             <button
               onClick={() => setTab('pdf')}
-              style={tab === 'pdf' ? { backgroundColor: accent, color: '#000' } : undefined}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition ${
-                tab === 'pdf' ? '' : 'bg-[#0F1215] text-[#D1D5DB] hover:text-white border border-white/15'
+              className={`px-4 py-2 rounded-full text-[13px] font-semibold flex items-center gap-1.5 transition ${
+                tab === 'pdf'
+                  ? 'bg-white text-black'
+                  : 'bg-white/[0.05] text-[#D1D5DB] hover:text-white border border-white/12'
               }`}
             >
-              <FileText className="w-3.5 h-3.5" />
-              A4 甲方方案书预览 (PDF)
+              <FileText className="w-4 h-4" />
+              A4 方案书预览 (PDF)
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {tab === 'bom' && (
               <button
                 onClick={() => setHideCost((v) => !v)}
-                className="px-3 py-1.5 rounded-full bg-[#0F1215] hover:bg-[#191E24] border border-white/18 text-xs text-[#D1D5DB] flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/15 text-[13px] text-[#D1D5DB] flex items-center gap-1.5"
                 title="当着甲方演示时隐藏渠道成本与毛利"
               >
-                {hideCost ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
-                {hideCost ? '显示成本/毛利' : '客户在场：隐藏底价'}
+                {hideCost ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                {hideCost ? '显示底价' : '隐藏底价'}
               </button>
             )}
             <button
               onClick={() => exportBomToCsv(projectName, pricing.clientName, bom, pricing.discountPct)}
-              className="px-3 py-1.5 rounded-full bg-[#0F1215] hover:bg-[#191E24] border border-white/20 text-white text-xs font-medium flex items-center gap-1.5"
+              className="px-3.5 py-2 rounded-full bg-white/[0.05] hover:bg-white/[0.11] border border-white/15 text-white text-[13px] font-medium flex items-center gap-1.5"
             >
-              <Download className="w-3.5 h-3.5" />
-              导出 Excel (CSV)
+              <Download className="w-4 h-4" />
+              导出 CSV
             </button>
             <button
               onClick={handlePrintPdf}
               style={{ backgroundColor: accent }}
-              className="px-3.5 py-1.5 rounded-full text-black text-xs font-semibold hover:brightness-110 flex items-center gap-1.5"
+              className="px-4 py-2 rounded-full text-black text-[13px] font-semibold hover:brightness-110 flex items-center gap-1.5"
             >
-              <Printer className="w-3.5 h-3.5" />
-              打印 / 另存为 PDF
+              <Printer className="w-4 h-4" />
+              打印 / 导出 PDF
             </button>
-            <button onClick={onClose} className="text-[#9CA3AF] hover:text-white p-1.5 rounded-lg hover:bg-white/10">
+            <button onClick={onClose} className="text-[#9CA3AF] hover:text-white p-2 rounded-xl hover:bg-white/10">
               <X className="w-5 h-5" />
             </button>
           </div>
@@ -150,81 +155,80 @@ export function BomProposalModal({
 
         {/* TAB 1: INTERACTIVE BOM & MARGIN WORKBENCH */}
         {tab === 'bom' && (
-          <div className="no-print p-5 overflow-y-auto flex-1 space-y-4">
+          <div className="no-print p-5 sm:p-6 overflow-y-auto flex-1 space-y-5">
             {/* Top Pricing KPI Strip */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-              <div className="bg-[#0F1215] border border-white/12 rounded-xl p-3.5">
-                <div className="text-xs text-[#9CA3AF]">甲方成交总报价（含税/服务）</div>
-                <div style={{ color: accent }} className="font-mono-num text-2xl font-bold mt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+              <div className="bg-white/[0.03] border border-white/12 rounded-2xl p-4">
+                <div className="text-[13px] text-[#9CA3AF]">甲方成交总报价</div>
+                <div className="font-mono-num text-2xl font-bold text-white mt-1.5">
                   {formatCurrency(bom.grandTotal)}
                 </div>
-                <div className="text-[11px] text-[#6B7280] mt-0.5 font-mono-num">
-                  刊例合计 {formatCurrency(bom.equipmentListTotal)} · {pricing.discountPct}% 折扣
+                <div className="text-xs text-[#6B7280] mt-1 font-mono-num">
+                  刊例 {formatCurrency(bom.equipmentListTotal)} · {pricing.discountPct}% 折
                 </div>
               </div>
 
-              <div className="bg-[#0F1215] border border-white/12 rounded-xl p-3.5">
-                <div className="text-xs text-[#9CA3AF]">系统总功率与配置规模</div>
-                <div className="font-mono-num text-2xl font-bold text-white mt-1">
+              <div className="bg-white/[0.03] border border-white/12 rounded-2xl p-4">
+                <div className="text-[13px] text-[#9CA3AF]">系统规模与总功率</div>
+                <div className="font-mono-num text-2xl font-bold text-white mt-1.5">
                   {bom.totalSpeakerCount} 只 · {bom.totalPowerWatts}W
                 </div>
-                <div className="text-[11px] text-[#6B7280] mt-0.5">
-                  已按 1.35× 功率余量自动匹配功放与 DSP
+                <div className="text-xs text-[#6B7280] mt-1">
+                  按 1.35× 余量自动匹配功放与 DSP
                 </div>
               </div>
 
               {!hideCost ? (
                 <>
-                  <div className="bg-[#0F1215] border border-white/12 rounded-xl p-3.5">
-                    <div className="text-xs text-[#9CA3AF]">渠道拿货及施工成本估算</div>
-                    <div className="font-mono-num text-2xl font-bold text-white mt-1">
+                  <div className="bg-white/[0.03] border border-white/12 rounded-2xl p-4">
+                    <div className="text-[13px] text-[#9CA3AF]">渠道成本估算</div>
+                    <div className="font-mono-num text-2xl font-bold text-white mt-1.5">
                       {formatCurrency(bom.totalCost)}
                     </div>
-                    <div className="text-[11px] text-[#6B7280] mt-0.5">内部可见，导出 PDF 时自动隐藏</div>
+                    <div className="text-xs text-[#6B7280] mt-1">仅内部可见，PDF 自动隐藏</div>
                   </div>
-                  <div className="bg-[#0F1215] border border-white/12 rounded-xl p-3.5">
-                    <div className="text-xs text-[#9CA3AF]">预估项目毛利 / 毛利率</div>
-                    <div className="font-mono-num text-2xl font-bold text-amber-400 mt-1">
+                  <div className="bg-white/[0.03] border border-white/12 rounded-2xl p-4">
+                    <div className="text-[13px] text-[#9CA3AF]">预估毛利 / 毛利率</div>
+                    <div className="font-mono-num text-2xl font-bold text-emerald-300 mt-1.5">
                       {formatCurrency(bom.grossProfit)}{' '}
                       <span className="text-sm font-semibold">({bom.grossMarginPct.toFixed(1)}%)</span>
                     </div>
-                    <div className="text-[11px] text-[#6B7280] mt-0.5">拖动下方折扣实时测算利润空间</div>
+                    <div className="text-xs text-[#6B7280] mt-1">调整下方折扣实时测算</div>
                   </div>
                 </>
               ) : (
-                <div className="col-span-2 bg-[#0F1215] border border-white/12 rounded-xl p-3.5 flex items-center justify-between">
+                <div className="sm:col-span-2 bg-white/[0.03] border border-white/12 rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm font-semibold text-white">已开启「客户在场保护模式」</div>
-                    <div className="text-xs text-[#9CA3AF] mt-0.5">所有渠道成本与毛利率已隐藏，可放心向甲方展示报价明细</div>
+                    <div className="text-[15px] font-semibold text-white">已开启客户在场保护模式</div>
+                    <div className="text-[13px] text-[#9CA3AF] mt-1">渠道成本与毛利率已隐藏，可放心向甲方展示</div>
                   </div>
                   <button
                     onClick={onOpenH5}
-                    style={{ backgroundColor: accent }}
-                    className="px-3.5 py-1.5 rounded-full text-black text-xs font-semibold shrink-0"
+                    className="px-4 py-2 rounded-full bg-white hover:bg-[#E5E7EB] text-black text-[13px] font-semibold shrink-0"
                   >
-                    同步生成手机 H5
+                    生成手机 H5
                   </button>
                 </div>
               )}
             </div>
 
             {/* Pricing Controls Bar */}
-            <div className="bg-[#0B0E12] border border-white/12 rounded-xl p-3.5 grid grid-cols-1 md:grid-cols-4 gap-4 items-center">
+            <div className="bg-[#0B0E12] border border-white/12 rounded-2xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4 items-center">
               <div>
-                <label className="block text-[11px] text-[#9CA3AF] mb-1">甲方单位名称</label>
+                <label className="block text-xs text-[#9CA3AF] mb-1.5">甲方单位名称</label>
                 <input
                   type="text"
                   value={pricing.clientName}
                   onChange={(e) => onUpdatePricing({ clientName: e.target.value })}
                   placeholder="填写客户公司/单位名称"
-                  className="w-full h-8 bg-[#12161C] border border-white/15 rounded-lg px-2.5 text-xs text-white focus:outline-none focus:border-white/40"
+                  className="w-full h-10 bg-[#12161C] border border-white/15 rounded-xl px-3 text-sm text-white focus:outline-none focus:border-white/40"
                 />
               </div>
 
               <div>
-                <div className="flex justify-between text-[11px] mb-1">
+                <div className="flex justify-between text-xs mb-2">
                   <span className="text-[#9CA3AF]">设备报价折扣</span>
-                  <span style={{ color: accent }} className="font-mono-num font-semibold">
+                  <span className="font-mono-num font-semibold text-white">
                     {pricing.discountPct === 100 ? '无折扣 (100%)' : `${(pricing.discountPct / 10).toFixed(1)} 折`}
                   </span>
                 </div>
@@ -239,52 +243,50 @@ export function BomProposalModal({
                 />
               </div>
 
-              <div className="flex items-center gap-4 text-xs">
-                <label className="flex items-center gap-1.5 cursor-pointer text-white">
+              <div className="flex flex-wrap items-center gap-4 text-[13px]">
+                <label className="flex items-center gap-2 cursor-pointer text-white">
                   <input
                     type="checkbox"
                     checked={pricing.includeMics}
                     onChange={(e) => onUpdatePricing({ includeMics: e.target.checked })}
-                    style={{ accentColor: accent }}
-                    className="w-4 h-4"
+                    className="w-4 h-4 accent-white"
                   />
                   含无线话筒
                 </label>
-                <label className="flex items-center gap-1.5 cursor-pointer text-white">
+                <label className="flex items-center gap-2 cursor-pointer text-white">
                   <input
                     type="checkbox"
                     checked={pricing.includeInstall}
                     onChange={(e) => onUpdatePricing({ includeInstall: e.target.checked })}
-                    style={{ accentColor: accent }}
-                    className="w-4 h-4"
+                    className="w-4 h-4 accent-white"
                   />
-                  含安装调试 ({pricing.installFeePct}%)
+                  含调试 ({pricing.installFeePct}%)
                 </label>
               </div>
 
               <div className="flex justify-end">
                 <button
                   onClick={onResetOverrides}
-                  className="px-3 py-1.5 rounded-lg bg-[#14181E] hover:bg-[#1E242D] border border-white/15 text-xs text-[#D1D5DB] flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.11] border border-white/14 text-[13px] text-[#D1D5DB] flex items-center gap-1.5"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  恢复 AI 自动配单数量
+                  恢复默认数量
                 </button>
               </div>
             </div>
 
             {/* Editable BOM Table */}
-            <div className="border border-white/12 rounded-xl overflow-x-auto bg-[#0A0C0F]">
-              <table className="w-full text-left border-collapse text-xs">
+            <div className="border border-white/12 rounded-2xl overflow-x-auto bg-[#0A0C0F]">
+              <table className="w-full text-left border-collapse text-[13px]">
                 <thead>
-                  <tr className="border-b border-white/12 text-[#9CA3AF] bg-[#0F1215]">
-                    <th className="py-2.5 px-3 font-medium">分类</th>
-                    <th className="py-2.5 px-3 font-medium">设备名称与核心规格</th>
-                    <th className="py-2.5 px-3 font-medium text-center w-24">数量</th>
-                    <th className="py-2.5 px-3 font-medium text-right w-28">刊例单价</th>
-                    <th className="py-2.5 px-3 font-medium text-right w-28">折后单价</th>
-                    <th className="py-2.5 px-3 font-medium text-right w-28">小计</th>
-                    <th className="py-2.5 px-3 font-medium">AI 选型依据</th>
+                  <tr className="border-b border-white/10 text-[#9CA3AF] bg-white/[0.03]">
+                    <th className="py-3 px-3.5 font-medium">分类</th>
+                    <th className="py-3 px-3.5 font-medium">设备名称与核心规格</th>
+                    <th className="py-3 px-3.5 font-medium text-center w-24">数量</th>
+                    <th className="py-3 px-3.5 font-medium text-right w-28">刊例单价</th>
+                    <th className="py-3 px-3.5 font-medium text-right w-28">折后单价</th>
+                    <th className="py-3 px-3.5 font-medium text-right w-28">小计</th>
+                    <th className="py-3 px-3.5 font-medium">选型依据</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/8">
@@ -294,14 +296,14 @@ export function BomProposalModal({
                     const subtotal = saleUnit * line.qty;
                     return (
                       <tr key={line.id} className="hover:bg-white/[0.025]">
-                        <td className="py-2.5 px-3 whitespace-nowrap">
-                          <span className="px-2 py-0.5 rounded bg-white/8 text-[#D1D5DB] text-[11px]">
+                        <td className="py-3 px-3.5 whitespace-nowrap">
+                          <span className="px-2.5 py-0.5 rounded-full bg-white/8 text-[#D1D5DB] text-xs">
                             {line.categoryLabel}
                           </span>
                         </td>
-                        <td className="py-2.5 px-3">
+                        <td className="py-3 px-3.5">
                           <div className="font-semibold text-white">{line.name}</div>
-                          <div className="text-[11px] text-[#6B7280] mt-0.5 font-mono-num">
+                          <div className="text-xs text-[#6B7280] mt-0.5 font-mono-num">
                             {line.sku} · {line.spec}
                           </div>
                         </td>
@@ -645,7 +647,6 @@ export function BomProposalModal({
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </ModalShell>
   );
 }

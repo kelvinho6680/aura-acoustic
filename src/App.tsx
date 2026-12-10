@@ -1,28 +1,57 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AICommandBar } from './components/AICommandBar';
-import { BomProposalModal } from './components/BomProposalModal';
-import { ClientH5View } from './components/ClientH5View';
-import { H5ShareModal } from './components/H5ShareModal';
 import { LeftWorkbench } from './components/LeftWorkbench';
-import { OemAdminModal } from './components/OemAdminModal';
 import { RightTelemetry } from './components/RightTelemetry';
-import { SalesWizardModal } from './components/SalesWizardModal';
 import { TopBar } from './components/TopBar';
-import { VerificationModal } from './components/VerificationModal';
 import { WaveDemoToolbar } from './components/WaveDemoToolbar';
 import { DEFAULT_SPEAKER_CATALOG, OEM_BRAND_PRESETS, ROOM_TEMPLATES } from './data/catalog';
 import { playAcousticImpulse } from './engine/acousticAudio';
 import {
+  autoAlignSpeakerDelays,
   computeDiagnostics,
   generateCeilingPlan,
   generateMainPALayout,
   nextSpeakerId,
   simulateAcousticState
 } from './engine/acoustics';
+
+const BomProposalModal = lazy(() =>
+  import('./components/BomProposalModal').then((m) => ({ default: m.BomProposalModal }))
+);
+const ClientH5View = lazy(() =>
+  import('./components/ClientH5View').then((m) => ({ default: m.ClientH5View }))
+);
+const H5ShareModal = lazy(() =>
+  import('./components/H5ShareModal').then((m) => ({ default: m.H5ShareModal }))
+);
+const OemAdminModal = lazy(() =>
+  import('./components/OemAdminModal').then((m) => ({ default: m.OemAdminModal }))
+);
+const SalesWizardModal = lazy(() =>
+  import('./components/SalesWizardModal').then((m) => ({ default: m.SalesWizardModal }))
+);
+const VerificationModal = lazy(() =>
+  import('./components/VerificationModal').then((m) => ({ default: m.VerificationModal }))
+);
+
+function ModalLoadingFallback() {
+  return (
+    <div className="no-print fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center">
+      <div className="glass-panel rounded-2xl px-5 py-3.5 border border-white/15 flex items-center gap-3 text-xs text-white">
+        <span className="w-4 h-4 rounded-full border-2 border-white/25 border-t-white animate-spin" />
+        <span>正在加载模块...</span>
+      </div>
+    </div>
+  );
+}
 import { calculateBom } from './engine/bomEngine';
 import { evaluateGbCompliance } from './engine/gbStandards';
 import { evaluateBenchmarkSuite } from './engine/verification';
-import { parseShareFromLocation } from './engine/shareCodec';
+import {
+  fetchShortSharePayload,
+  parseShareFromLocation,
+  parseShortIdFromLocation
+} from './engine/shareCodec';
 import {
   AcousticViewport3D,
   type HeatmapStyleMode,
@@ -86,26 +115,109 @@ function loadStoredCatalog(): SpeakerModel[] {
 }
 
 export default function App() {
-  // Check if opened directly via a shared H5 URL (#h5=...)
+  // Check if opened via short link (/s/xxxxxxx) or legacy hash link (#h5=...)
   const [sharedH5Payload, setSharedH5Payload] = useState<SharePayload | null>(() => parseShareFromLocation());
+  const [shortId, setShortId] = useState<string | null>(() => parseShortIdFromLocation());
+  const [resolvedShort, setResolvedShort] = useState<{
+    id: string;
+    payload: SharePayload | null;
+  } | null>(null);
 
   useEffect(() => {
-    const onHashChange = () => {
-      setSharedH5Payload(parseShareFromLocation());
+    const onRouteChange = () => {
+      const nextHashPayload = parseShareFromLocation();
+      if (nextHashPayload) {
+        setSharedH5Payload(nextHashPayload);
+        setShortId(null);
+        setResolvedShort(null);
+        return;
+      }
+      const nextShortId = parseShortIdFromLocation();
+      setShortId(nextShortId);
+      if (!nextShortId) {
+        setSharedH5Payload(null);
+        setResolvedShort(null);
+      }
     };
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
+    window.addEventListener('hashchange', onRouteChange);
+    window.addEventListener('popstate', onRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', onRouteChange);
+      window.removeEventListener('popstate', onRouteChange);
+    };
   }, []);
 
-  if (sharedH5Payload) {
+  useEffect(() => {
+    if (!shortId) return;
+    const controller = new AbortController();
+
+    fetchShortSharePayload(shortId, controller.signal)
+      .then((payload) => {
+        if (controller.signal.aborted) return;
+        setResolvedShort({ id: shortId, payload });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setResolvedShort({ id: shortId, payload: null });
+      });
+
+    return () => controller.abort();
+  }, [shortId]);
+
+  const shortLoading = Boolean(shortId && resolvedShort?.id !== shortId);
+  const shortNotFound = Boolean(shortId && resolvedShort?.id === shortId && !resolvedShort.payload);
+  const activeSharedPayload = shortId
+    ? resolvedShort?.id === shortId
+      ? resolvedShort.payload
+      : null
+    : sharedH5Payload;
+
+  const exitToWorkbench = () => {
+    window.history.replaceState(null, '', '/');
+    setShortId(null);
+    setResolvedShort(null);
+    setSharedH5Payload(null);
+  };
+
+  if (shortLoading) {
     return (
-      <ClientH5View
-        payload={sharedH5Payload}
-        onExitPreview={() => {
-          window.history.replaceState(null, '', window.location.pathname);
-          setSharedH5Payload(null);
-        }}
-      />
+      <div className="min-h-screen w-screen bg-[#040608] text-white flex flex-col items-center justify-center px-6 text-center gap-3">
+        <div className="w-9 h-9 rounded-full border-2 border-[#00E599]/30 border-t-[#00E599] animate-spin" />
+        <div className="text-sm font-semibold tracking-wide">正在加载 3D 声场汇报方案...</div>
+        <div className="text-xs text-[#9CA3AF]">AURA 声场签单 · 移动端交互式声场预览</div>
+      </div>
+    );
+  }
+
+  if (shortNotFound) {
+    return (
+      <div className="min-h-screen w-screen bg-[#040608] text-white flex flex-col items-center justify-center px-6 text-center gap-4">
+        <div className="text-base font-bold">该 H5 方案短链接已失效或不存在</div>
+        <p className="text-xs text-[#9CA3AF] max-w-xs leading-relaxed">
+          请联系您的音视频售前顾问重新生成分享链接，或直接进入 AURA 3D 声场工作台新建方案。
+        </p>
+        <button
+          onClick={exitToWorkbench}
+          className="px-5 py-2.5 rounded-full bg-[#00E599] text-black text-xs font-semibold hover:brightness-110 transition"
+        >
+          进入 AURA 3D 工作台
+        </button>
+      </div>
+    );
+  }
+
+  if (activeSharedPayload) {
+    return (
+      <Suspense
+        fallback={
+          <div className="min-h-screen w-screen bg-[#040608] text-white flex flex-col items-center justify-center px-6 text-center gap-3">
+            <div className="w-9 h-9 rounded-full border-2 border-[#00E599]/30 border-t-[#00E599] animate-spin" />
+            <div className="text-sm font-semibold tracking-wide">正在渲染 3D 声场 H5 方案...</div>
+          </div>
+        }
+      >
+        <ClientH5View payload={activeSharedPayload} onExitPreview={exitToWorkbench} />
+      </Suspense>
     );
   }
 
@@ -135,6 +247,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   const [targetSPL, setTargetSPL] = useState<number>(86);
   const [gbStandardId, setGbStandardId] = useState<GbStandardId>('meeting_1');
   const [usePrecisionISM, setUsePrecisionISM] = useState<boolean>(true);
+  const [coherentPhase, setCoherentPhase] = useState<boolean>(false);
   const [heatOpacity, setHeatOpacity] = useState<number>(0.84);
   const [heatmapStyle, setHeatmapStyle] = useState<HeatmapStyleMode>('ease');
   const [viewMode, setViewMode] = useState<CameraViewMode>('3d');
@@ -241,23 +354,44 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     return speakers;
   }, [ghostMode, ghostPlans, activeGhostPlan, speakers]);
 
-  // Acoustic Physics Simulation (supports measured CLF/CSV polar directivity + 6-surface ISM reflections)
+  // Acoustic Physics Simulation (7-band IEC STI + directional ISM + diffuse field + optional coherent phase)
   const metrics = useMemo(
-    () => simulateAcousticState(room, materials, activeSpeakers, catalog, freq, targetSPL, usePrecisionISM),
-    [room, materials, activeSpeakers, catalog, freq, targetSPL, usePrecisionISM]
+    () => simulateAcousticState(room, materials, activeSpeakers, catalog, freq, targetSPL, usePrecisionISM, coherentPhase),
+    [room, materials, activeSpeakers, catalog, freq, targetSPL, usePrecisionISM, coherentPhase]
   );
 
   // GB/T 28049-2011 Compliance Verification Report
   const compliance = useMemo(
     () =>
-      evaluateGbCompliance(gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials, freq),
-    [gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials, freq]
+      evaluateGbCompliance(
+        gbStandardId,
+        room,
+        activeSpeakers,
+        catalog,
+        metrics,
+        targetSPL,
+        usePrecisionISM,
+        materials,
+        freq,
+        coherentPhase
+      ),
+    [gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials, freq, coherentPhase]
   );
 
   // Real-measurement / EASE 5 benchmark summary (only populated when user enters genuine readings)
   const benchmarkSummary = useMemo(
-    () => evaluateBenchmarkSuite(benchmarkPoints, room, materials, activeSpeakers, catalog, freq, usePrecisionISM),
-    [benchmarkPoints, room, materials, activeSpeakers, catalog, freq, usePrecisionISM]
+    () =>
+      evaluateBenchmarkSuite(
+        benchmarkPoints,
+        room,
+        materials,
+        activeSpeakers,
+        catalog,
+        freq,
+        usePrecisionISM,
+        coherentPhase
+      ),
+    [benchmarkPoints, room, materials, activeSpeakers, catalog, freq, usePrecisionISM, coherentPhase]
   );
 
   // Auto-BOM & Quoting Engine
@@ -337,7 +471,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       waveSpeed,
       targetSPL,
       heatmapStyle,
-      usePrecisionISM
+      usePrecisionISM,
+      coherentPhase
     });
   }, [
     room,
@@ -363,7 +498,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     waveSpeed,
     targetSPL,
     heatmapStyle,
-    usePrecisionISM
+    usePrecisionISM,
+    coherentPhase
   ]);
 
   const handleTriggerImpulse = useCallback(() => {
@@ -530,6 +666,20 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       setWizardOpen(true);
     } else if (cmd.includes('吸顶') || cmd.includes('对比') || cmd.includes('自动布点')) {
       handleEnterGhostAB();
+    } else if (cmd.includes('延时') || cmd.toLowerCase().includes('haas')) {
+      setSpeakers((prev) => autoAlignSpeakerDelays(prev));
+      showToast('已根据音箱纵深自动完成全厅 Haas 延时对齐 (+5ms)');
+    } else if (cmd.includes('相干') || cmd.includes('梳状') || cmd.includes('相位')) {
+      setCoherentPhase((v) => {
+        const next = !v;
+        showToast(next ? '已开启复数相干相位模式（实时显示延时与梳状滤波干涉）' : '已切换为非相干能量叠加模式');
+        return next;
+      });
+    } else if (cmd.includes('坡度') || cmd.includes('阶梯')) {
+      const rakeMatch = cmd.match(/(\d+(?:\.\d+)?)\s*(?:度|°)/);
+      const nextRake = rakeMatch ? Math.max(0, Math.min(15, Math.round(parseFloat(rakeMatch[1])))) : 8;
+      setRoom((r) => ({ ...r, seatingRakeDeg: nextRake }));
+      showToast(`已设置阶梯听众席坡度为 ${nextRake}°`);
     } else if (cmd.includes('主扩') || cmd.includes('对准')) {
       handleRunMainPA();
     } else if (cmd.includes('降混响') || cmd.includes('吸声') || cmd.includes('混响')) {
@@ -657,9 +807,59 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         </div>
       )}
 
-      {/* Interactive Dynamic Sound-Field Demo Floating Toolbar */}
+      {/* 1. Top Branded Action Bar (First-principles streamlined header) */}
+      <TopBar
+        brand={brand}
+        projectName={projectName}
+        onProjectNameChange={setProjectName}
+        viewMode={viewMode}
+        onViewModeChange={handleViewModeChange}
+        grandTotal={bom.grandTotal}
+        onOpenWizard={() => setWizardOpen(true)}
+        onOpenBom={handleOpenBom}
+        onOpenH5={() => setH5Open(true)}
+        onOpenOem={() => setOemOpen(true)}
+      />
+
+      {/* 2. Left Tool Rail & Collapsible Drawer */}
+      <LeftWorkbench
+        brand={brand}
+        room={room}
+        materials={materials}
+        metrics={metrics}
+        catalog={catalog}
+        targetSPL={targetSPL}
+        heatOpacity={heatOpacity}
+        showContourGrid={showContourGrid}
+        onSelectTemplate={handleSelectTemplate}
+        onRoomChange={(patch) => setRoom((r) => ({ ...r, ...patch }))}
+        onMaterialChange={(patch) => setMaterials((m) => ({ ...m, ...patch }))}
+        onAddSpeaker={handleAddSpeaker}
+        onTargetSPLChange={setTargetSPL}
+        onHeatOpacityChange={setHeatOpacity}
+        onToggleContourGrid={setShowContourGrid}
+        onClearSpeakers={() => {
+          setGhostMode(false);
+          setSpeakers([]);
+          setSelectedSpeakerId(null);
+          showToast('已清空全部音箱');
+        }}
+        onOpenOemCatalog={() => setOemOpen(true)}
+      />
+
+      {/* 3. Unified Bottom-Left Viewport Dock (Wave Demo + Freq/Layers + Scientific SPL/STI Colorbar) */}
       <WaveDemoToolbar
         accentColor={brand.accentColor}
+        viewMode={viewMode}
+        onViewModeChange={handleViewModeChange}
+        freq={freq}
+        onFreqChange={setFreq}
+        showFurniture={showFurniture}
+        onToggleFurniture={() => setShowFurniture((v) => !v)}
+        showCones={showCones}
+        onToggleCones={() => setShowCones((v) => !v)}
+        showDiagnostics={showDiagnostics}
+        onToggleDiagnostics={() => setShowDiagnostics((v) => !v)}
         waveAnimEnabled={waveAnimEnabled}
         showRayTracing={showRayTracing}
         waveSpeed={waveSpeed}
@@ -697,113 +897,17 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         }}
         onTriggerImpulse={handleTriggerImpulse}
         onClearProbe={() => vpRef.current?.clearPinnedProbe()}
-      />
-
-      {/* 1. Top Branded Action Bar */}
-      <TopBar
-        brand={brand}
-        projectName={projectName}
-        onProjectNameChange={setProjectName}
-        viewMode={viewMode}
-        onViewModeChange={handleViewModeChange}
-        freq={freq}
-        onFreqChange={setFreq}
-        showFurniture={showFurniture}
-        onToggleFurniture={() => setShowFurniture((v) => !v)}
-        showCones={showCones}
-        onToggleCones={() => setShowCones((v) => !v)}
-        showDiagnostics={showDiagnostics}
-        onToggleDiagnostics={() => setShowDiagnostics((v) => !v)}
-        grandTotal={bom.grandTotal}
-        onOpenWizard={() => setWizardOpen(true)}
-        onOpenBom={handleOpenBom}
-        onOpenH5={() => setH5Open(true)}
-        onOpenOem={() => setOemOpen(true)}
-        onOpenVerify={() => setVerifyOpen(true)}
-      />
-
-      {/* 2. Left Tool Rail & Collapsible Drawer */}
-      <LeftWorkbench
-        brand={brand}
-        room={room}
-        materials={materials}
-        metrics={metrics}
-        catalog={catalog}
+        heatmapStyle={heatmapStyle}
+        onHeatmapStyleChange={setHeatmapStyle}
+        ambientNoiseDb={metrics.ambientNoiseDb}
         targetSPL={targetSPL}
-        heatOpacity={heatOpacity}
-        showContourGrid={showContourGrid}
-        onSelectTemplate={handleSelectTemplate}
-        onRoomChange={(patch) => setRoom((r) => ({ ...r, ...patch }))}
-        onMaterialChange={(patch) => setMaterials((m) => ({ ...m, ...patch }))}
-        onAddSpeaker={handleAddSpeaker}
-        onTargetSPLChange={setTargetSPL}
-        onHeatOpacityChange={setHeatOpacity}
-        onToggleContourGrid={setShowContourGrid}
-        onClearSpeakers={() => {
-          setGhostMode(false);
-          setSpeakers([]);
-          setSelectedSpeakerId(null);
-          showToast('已清空全部音箱');
-        }}
-        onOpenOemCatalog={() => setOemOpen(true)}
+        scaleMinSPL={scaleMinSPL}
+        scaleMaxSPL={scaleMaxSPL}
+        colorbarGradient={colorbarGradient}
+        colorbarMarkerPct={colorbarMarkerPct}
       />
 
-      {/* 3. Bottom-Left Scientific SPL / STI Colorbar + Pro Style Switcher */}
-      <div className="no-print fixed left-3 bottom-3.5 z-20 glass-panel rounded-2xl px-3.5 py-2.5 hidden lg:flex flex-col gap-2 w-[296px]">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-[#D1D5DB] font-semibold">
-            {isStiHeatmap ? `STI 清晰度 (底噪 ${metrics.ambientNoiseDb}dBA)` : 'SPL 色阶 (dB)'}
-          </span>
-          <div className="flex items-center bg-[#090B0E] p-0.5 rounded-full border border-white/12 text-[10px] shrink-0">
-            {(
-              [
-                { id: 'ease', label: '等声压' },
-                { id: 'turbo', label: '连续' },
-                { id: 'absolute', label: '绝对' },
-                { id: 'sti', label: 'STI' }
-              ] as Array<{ id: HeatmapStyleMode; label: string }>
-            ).map((opt) => (
-              <button
-                key={opt.id}
-                onClick={() => setHeatmapStyle(opt.id)}
-                style={heatmapStyle === opt.id ? { backgroundColor: brand.accentColor, color: '#000' } : undefined}
-                className={`px-2 py-0.5 rounded-full font-medium transition ${
-                  heatmapStyle === opt.id ? 'font-semibold' : 'text-[#9CA3AF] hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className="relative w-full">
-          <div className="h-2.5 w-full rounded-full shadow-inner" style={{ background: colorbarGradient }} />
-          <div
-            className="absolute -top-1 w-0.5 h-4 bg-white shadow"
-            style={{ left: `${colorbarMarkerPct}%` }}
-            title={isStiHeatmap ? 'IEC 60268-16 良好清晰度参考线 STI 0.60' : `目标声压 ${targetSPL} dB`}
-          />
-          {isStiHeatmap ? (
-            <div className="flex justify-between font-mono-num text-[10px] text-[#9CA3AF] mt-1">
-              <span>0.30</span>
-              <span>0.45</span>
-              <span className="text-white font-semibold">0.60★</span>
-              <span>0.75</span>
-              <span>0.85</span>
-            </div>
-          ) : (
-            <div className="flex justify-between font-mono-num text-[10px] text-[#9CA3AF] mt-1">
-              <span>{scaleMinSPL}</span>
-              <span>{Math.round(scaleMinSPL + (scaleMaxSPL - scaleMinSPL) * 0.25)}</span>
-              <span className="text-white font-semibold">{targetSPL}★</span>
-              <span>{Math.round(scaleMinSPL + (scaleMaxSPL - scaleMinSPL) * 0.75)}</span>
-              <span>{scaleMaxSPL}</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* 4. Right Real-Time Acoustic Telemetry & Live Quote Inspector */}
+      {/* 4. Right Real-Time Acoustic Telemetry & Live Inspector */}
       <RightTelemetry
         brand={brand}
         freq={freq}
@@ -812,6 +916,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         compliance={compliance}
         gbStandardId={gbStandardId}
         usePrecisionISM={usePrecisionISM}
+        coherentPhase={coherentPhase}
         activeSpeakerCount={activeSpeakers.length}
         selectedSpeaker={selectedSpeaker}
         selectedModel={selectedModel}
@@ -828,6 +933,17 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
             return next;
           });
         }}
+        onToggleCoherentPhase={() => {
+          setCoherentPhase((v) => {
+            const next = !v;
+            showToast(next ? '已开启相干相位模式（含 DSP 延时与梳状滤波干涉）' : '已切换为非相干能量叠加模式');
+            return next;
+          });
+        }}
+        onAutoAlignDelays={() => {
+          setSpeakers((prev) => autoAlignSpeakerDelays(prev));
+          showToast('已按音箱前后纵深自动完成 Haas 延时对齐 (+5ms 优先效应)');
+        }}
         onUpdateSpeaker={(id, patch) => {
           setSpeakers((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
         }}
@@ -843,8 +959,6 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           setSpeakers((prev) => prev.filter((s) => s.id !== id));
           setSelectedSpeakerId(null);
         }}
-        onOpenBom={handleOpenBom}
-        onOpenH5={() => setH5Open(true)}
         onOpenVerify={() => setVerifyOpen(true)}
       />
 
@@ -858,152 +972,161 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         onApplyGhostPlan={handleApplyGhostPlan}
         onCancelGhost={() => setGhostMode(false)}
         onExecuteCommand={handleExecuteAICommand}
-        onOpenWizard={() => setWizardOpen(true)}
         onTriggerCeilingAB={handleEnterGhostAB}
         onTriggerMainPA={() => handleRunMainPA()}
-        onTriggerDiagnose={() => {
-          setShowDiagnostics(true);
-          showToast('已开启 3D 声场诊断气泡');
-        }}
       />
 
-      {/* ==================== 4 FLAGSHIP SALES-CLOSING MODALS ==================== */}
-      <SalesWizardModal
-        open={wizardOpen}
-        onClose={() => setWizardOpen(false)}
-        brand={brand}
-        catalog={catalog}
-        initialProjectName={projectName}
-        initialClientName={pricing.clientName}
-        initialRoom={room}
-        initialMaterials={materials}
-        pricing={pricing}
-        freq={freq}
-        usePrecisionISM={usePrecisionISM}
-        onApplyProposal={(p) => {
-          setGhostMode(false);
-          setProjectName(p.projectName);
-          setPricing((prev) => ({ ...prev, clientName: p.clientName, overrides: {} }));
-          setRoom(p.room);
-          setMaterials(p.materials);
-          setTargetSPL(p.targetSPL);
-          setSpeakers(p.speakers);
-          setSelectedSpeakerId(null);
-          showToast(`已生成「${p.tierLabel}」（共 ${p.speakers.length} 只音箱），全套配单与 3D 热力图已就绪`);
-          setTimeout(() => {
-            vpRef.current?.setCameraView('3d');
-            if (p.openAfter === 'bom') {
-              if (vpRef.current) setSnapshots(vpRef.current.captureSnapshots());
-              setBomOpen(true);
-            } else if (p.openAfter === 'h5') {
+      {/* ==================== LAZY-LOADED FLAGSHIP MODALS ==================== */}
+      <Suspense fallback={<ModalLoadingFallback />}>
+        {wizardOpen && (
+          <SalesWizardModal
+            open={wizardOpen}
+            onClose={() => setWizardOpen(false)}
+            brand={brand}
+            catalog={catalog}
+            initialProjectName={projectName}
+            initialClientName={pricing.clientName}
+            initialRoom={room}
+            initialMaterials={materials}
+            pricing={pricing}
+            freq={freq}
+            usePrecisionISM={usePrecisionISM}
+            onApplyProposal={(p) => {
+              setGhostMode(false);
+              setProjectName(p.projectName);
+              setPricing((prev) => ({ ...prev, clientName: p.clientName, overrides: {} }));
+              setRoom(p.room);
+              setMaterials(p.materials);
+              setTargetSPL(p.targetSPL);
+              setSpeakers(p.speakers);
+              setSelectedSpeakerId(null);
+              showToast(`已生成「${p.tierLabel}」（共 ${p.speakers.length} 只音箱），全套配单与 3D 热力图已就绪`);
+              setTimeout(() => {
+                vpRef.current?.setCameraView('3d');
+                if (p.openAfter === 'bom') {
+                  if (vpRef.current) setSnapshots(vpRef.current.captureSnapshots());
+                  setBomOpen(true);
+                } else if (p.openAfter === 'h5') {
+                  setH5Open(true);
+                }
+              }, 80);
+            }}
+          />
+        )}
+
+        {bomOpen && (
+          <BomProposalModal
+            open={bomOpen}
+            onClose={() => setBomOpen(false)}
+            brand={brand}
+            projectName={projectName}
+            room={room}
+            materials={materials}
+            targetSPL={targetSPL}
+            metrics={metrics}
+            compliance={compliance}
+            bom={bom}
+            pricing={pricing}
+            snapshots={snapshots}
+            benchmarkSummary={benchmarkSummary}
+            measuredRt60={measuredRt60}
+            onUpdatePricing={(patch) => setPricing((prev) => ({ ...prev, ...patch }))}
+            onOverrideLine={(lineId, patch) => {
+              setPricing((prev) => ({
+                ...prev,
+                overrides: {
+                  ...prev.overrides,
+                  [lineId]: { ...prev.overrides[lineId], ...patch }
+                }
+              }));
+            }}
+            onResetOverrides={() => {
+              setPricing((prev) => ({ ...prev, overrides: {} }));
+              showToast('已恢复 AI 自动配单数量与单价');
+            }}
+            onOpenH5={() => {
+              setBomOpen(false);
               setH5Open(true);
-            }
-          }, 80);
-        }}
-      />
+            }}
+          />
+        )}
 
-      <BomProposalModal
-        open={bomOpen}
-        onClose={() => setBomOpen(false)}
-        brand={brand}
-        projectName={projectName}
-        room={room}
-        materials={materials}
-        targetSPL={targetSPL}
-        metrics={metrics}
-        compliance={compliance}
-        bom={bom}
-        pricing={pricing}
-        snapshots={snapshots}
-        benchmarkSummary={benchmarkSummary}
-        measuredRt60={measuredRt60}
-        onUpdatePricing={(patch) => setPricing((prev) => ({ ...prev, ...patch }))}
-        onOverrideLine={(lineId, patch) => {
-          setPricing((prev) => ({
-            ...prev,
-            overrides: {
-              ...prev.overrides,
-              [lineId]: { ...prev.overrides[lineId], ...patch }
-            }
-          }));
-        }}
-        onResetOverrides={() => {
-          setPricing((prev) => ({ ...prev, overrides: {} }));
-          showToast('已恢复 AI 自动配单数量与单价');
-        }}
-        onOpenH5={() => {
-          setBomOpen(false);
-          setH5Open(true);
-        }}
-      />
+        {h5Open && (
+          <H5ShareModal
+            open={h5Open}
+            onClose={() => setH5Open(false)}
+            brand={brand}
+            projectName={projectName}
+            room={room}
+            materials={materials}
+            freq={freq}
+            targetSPL={targetSPL}
+            speakers={activeSpeakers}
+            catalog={catalog}
+            metrics={metrics}
+            gbStandardId={gbStandardId}
+            usePrecisionISM={usePrecisionISM}
+            coherentPhase={coherentPhase}
+            bom={bom}
+            pricing={pricing}
+            onUpdateSalesCard={(patch: Partial<SalesCard>) => {
+              setBrand((prev) => ({ ...prev, salesCard: { ...prev.salesCard, ...patch } }));
+            }}
+            onOpenStandalonePreview={(payload) => {
+              setH5Open(false);
+              onEnterStandaloneH5(payload);
+            }}
+          />
+        )}
 
-      <H5ShareModal
-        open={h5Open}
-        onClose={() => setH5Open(false)}
-        brand={brand}
-        projectName={projectName}
-        room={room}
-        materials={materials}
-        freq={freq}
-        targetSPL={targetSPL}
-        speakers={activeSpeakers}
-        catalog={catalog}
-        metrics={metrics}
-        gbStandardId={gbStandardId}
-        usePrecisionISM={usePrecisionISM}
-        bom={bom}
-        pricing={pricing}
-        onUpdateSalesCard={(patch: Partial<SalesCard>) => {
-          setBrand((prev) => ({ ...prev, salesCard: { ...prev.salesCard, ...patch } }));
-        }}
-        onOpenStandalonePreview={(payload) => {
-          setH5Open(false);
-          onEnterStandaloneH5(payload);
-        }}
-      />
+        {oemOpen && (
+          <OemAdminModal
+            open={oemOpen}
+            onClose={() => setOemOpen(false)}
+            brand={brand}
+            catalog={catalog}
+            onApplyPreset={handleApplyOemPreset}
+            onUpdateBrand={(patch) => setBrand((prev) => ({ ...prev, ...patch }))}
+            onUpdateCatalog={(nextCat) => setCatalog(nextCat)}
+            onNotify={showToast}
+          />
+        )}
 
-      <OemAdminModal
-        open={oemOpen}
-        onClose={() => setOemOpen(false)}
-        brand={brand}
-        catalog={catalog}
-        onApplyPreset={handleApplyOemPreset}
-        onUpdateBrand={(patch) => setBrand((prev) => ({ ...prev, ...patch }))}
-        onUpdateCatalog={(nextCat) => setCatalog(nextCat)}
-        onNotify={showToast}
-      />
-
-      <VerificationModal
-        open={verifyOpen}
-        onClose={() => setVerifyOpen(false)}
-        brand={brand}
-        projectName={projectName}
-        room={room}
-        materials={materials}
-        speakers={activeSpeakers}
-        catalog={catalog}
-        freq={freq}
-        targetSPL={targetSPL}
-        usePrecisionISM={usePrecisionISM}
-        metrics={metrics}
-        pinnedCoord={pinnedProbe ? { x: pinnedProbe.x, z: pinnedProbe.z } : null}
-        benchmarkPoints={benchmarkPoints}
-        onBenchmarkPointsChange={setBenchmarkPoints}
-        measuredRt60={measuredRt60}
-        onMeasuredRt60Change={setMeasuredRt60}
-        onOpenOemCatalog={() => setOemOpen(true)}
-        onNotify={showToast}
-      />
+        {verifyOpen && (
+          <VerificationModal
+            open={verifyOpen}
+            onClose={() => setVerifyOpen(false)}
+            brand={brand}
+            projectName={projectName}
+            room={room}
+            materials={materials}
+            speakers={activeSpeakers}
+            catalog={catalog}
+            freq={freq}
+            targetSPL={targetSPL}
+            usePrecisionISM={usePrecisionISM}
+            coherentPhase={coherentPhase}
+            metrics={metrics}
+            pinnedCoord={pinnedProbe ? { x: pinnedProbe.x, z: pinnedProbe.z } : null}
+            benchmarkPoints={benchmarkPoints}
+            onBenchmarkPointsChange={setBenchmarkPoints}
+            measuredRt60={measuredRt60}
+            onMeasuredRt60Change={setMeasuredRt60}
+            onOpenOemCatalog={() => setOemOpen(true)}
+            onNotify={showToast}
+          />
+        )}
+      </Suspense>
 
       {/* Toast Notification */}
       <div
-        className={`no-print fixed top-[122px] left-1/2 -translate-x-1/2 z-50 pointer-events-none transition-opacity duration-200 ${
+        className={`no-print fixed top-[118px] sm:top-[122px] left-1/2 -translate-x-1/2 z-50 pointer-events-none max-w-[92vw] transition-opacity duration-200 ${
           toastMsg ? 'opacity-100' : 'opacity-0'
         }`}
       >
         <div
           style={{ borderColor: `${brand.accentColor}77` }}
-          className="glass-panel border text-white px-5 py-2 rounded-full text-xs sm:text-sm shadow-lg"
+          className="glass-panel border text-white px-4 sm:px-5 py-2 rounded-full text-xs sm:text-sm shadow-lg text-center truncate"
         >
           {toastMsg}
         </div>
