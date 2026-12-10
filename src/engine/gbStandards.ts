@@ -161,7 +161,7 @@ export function evaluateGbCompliance(
   // Deterministic report authenticity fingerprint (FNV-1a 32-bit hex)
   const rawSeed = JSON.stringify({
     std: standardId,
-    room: [room.L, room.W, room.H, room.He, room.pillars],
+    room: [room.L, room.W, room.H, room.He, room.pillars, room.ambientNoiseDb ?? 42],
     mat: materials ? [materials.ceiling, materials.wall, materials.floor] : null,
     sp: speakers.map((s) => [s.modelId, s.x, s.y, s.z, s.pan, s.tilt, s.gain]),
     models: usedModelIds.map((id) => {

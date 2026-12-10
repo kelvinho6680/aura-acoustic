@@ -122,6 +122,7 @@ export function ClientH5View({ payload, embedded = false, onExitPreview }: Clien
       accentColor: accent,
       brandName: payload.brand.brandName,
       splGrid: metrics.splGrid,
+      stiGrid: metrics.stiGrid,
       gridW: metrics.gridW,
       gridH: metrics.gridH,
       diagnostics: [],

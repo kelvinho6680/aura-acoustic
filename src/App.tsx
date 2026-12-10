@@ -192,8 +192,16 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   const [measuredRt60, setMeasuredRt60] = useState<number | null>(null);
   const [snapshots, setSnapshots] = useState<{ perspective: string; plan2d: string } | null>(null);
 
-  // Hover SPL probe & 3D diagnostic overlay screen coordinates
-  const [hoverInfo, setHoverInfo] = useState<{ spl: number; x: number; z: number; clientX: number; clientY: number } | null>(null);
+  // Hover SPL/STI probe & 3D diagnostic overlay screen coordinates
+  const [hoverInfo, setHoverInfo] = useState<{
+    spl: number;
+    sti?: number;
+    drRatioDb?: number;
+    x: number;
+    z: number;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
   const diagElsRef = useRef<Record<string, HTMLDivElement | null>>({});
 
   // Toast notifications
@@ -320,6 +328,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       accentColor: brand.accentColor,
       brandName: brand.brandName,
       splGrid: metrics.splGrid,
+      stiGrid: metrics.stiGrid,
       gridW: metrics.gridW,
       gridH: metrics.gridH,
       diagnostics,
@@ -345,6 +354,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     brand.accentColor,
     brand.brandName,
     metrics.splGrid,
+    metrics.stiGrid,
     metrics.gridW,
     metrics.gridH,
     diagnostics,
@@ -559,11 +569,15 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
 
   const selectedSpeaker = speakers.find((s) => s.id === selectedSpeakerId) || null;
   const selectedModel = selectedSpeaker ? catalog.find((m) => m.id === selectedSpeaker.modelId) || catalog[0] : null;
+  const isStiHeatmap = heatmapStyle === 'sti';
   const scaleMinSPL = heatmapStyle === 'absolute' ? 70 : targetSPL - 10;
   const scaleMaxSPL = heatmapStyle === 'absolute' ? 102 : targetSPL + 8;
-  const colorbarMarkerPct = Math.max(0, Math.min(100, ((targetSPL - scaleMinSPL) / Math.max(1, scaleMaxSPL - scaleMinSPL)) * 100));
-  const colorbarGradient =
-    heatmapStyle === 'turbo'
+  const colorbarMarkerPct = isStiHeatmap
+    ? ((0.6 - 0.3) / 0.55) * 100
+    : Math.max(0, Math.min(100, ((targetSPL - scaleMinSPL) / Math.max(1, scaleMaxSPL - scaleMinSPL)) * 100));
+  const colorbarGradient = isStiHeatmap
+    ? 'linear-gradient(90deg, #b91c1c 0%, #f97316 27%, #facc15 45%, #84cc16 55%, #10b981 73%, #06b6d4 86%, #38bdf8 100%)'
+    : heatmapStyle === 'turbo'
       ? 'linear-gradient(90deg, #30123b 0%, #4662d7 18%, #36aaf9 35%, #1ae4b6 50%, #72fe5e 65%, #faba39 80%, #f66b19 92%, #7a0403 100%)'
       : 'linear-gradient(90deg, #181860 0%, #1d4ed8 16%, #06b6d4 32%, #10b981 48%, #84cc16 62%, #facc15 76%, #f97316 89%, #dc2626 100%)';
 
@@ -611,20 +625,31 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         </div>
       )}
 
-      {/* Hover SPL Probe Tooltip */}
+      {/* Hover SPL / STI Probe Tooltip */}
       {hoverInfo && (
         <div
           style={{
-            left: Math.min(window.innerWidth - 155, hoverInfo.clientX + 16),
-            top: Math.max(66, hoverInfo.clientY - 48),
+            left: Math.min(window.innerWidth - 185, hoverInfo.clientX + 16),
+            top: Math.max(66, hoverInfo.clientY - 56),
             borderColor: `${brand.accentColor}66`
           }}
           className="no-print fixed pointer-events-none z-30 glass-panel rounded-xl px-3 py-1.5 border"
         >
           <div className="flex items-center gap-2">
             <span style={{ backgroundColor: brand.accentColor }} className="w-2 h-2 rounded-full" />
-            <span className="font-mono-num text-sm font-bold text-white">{hoverInfo.spl.toFixed(1)} dB</span>
+            {isStiHeatmap && typeof hoverInfo.sti === 'number' ? (
+              <span className="font-mono-num text-sm font-bold text-white">STI {hoverInfo.sti.toFixed(2)}</span>
+            ) : (
+              <span className="font-mono-num text-sm font-bold text-white">{hoverInfo.spl.toFixed(1)} dB</span>
+            )}
           </div>
+          {typeof hoverInfo.sti === 'number' && typeof hoverInfo.drRatioDb === 'number' && (
+            <div className="font-mono-num text-[11px] text-[#D1D5DB] mt-0.5">
+              {isStiHeatmap ? `${hoverInfo.spl.toFixed(1)} dB` : `STI ${hoverInfo.sti.toFixed(2)}`} · D/R{' '}
+              {hoverInfo.drRatioDb > 0 ? '+' : ''}
+              {hoverInfo.drRatioDb.toFixed(1)} dB
+            </div>
+          )}
           <div className="font-mono-num text-[11px] text-[#9CA3AF]">
             X: {hoverInfo.x.toFixed(1)}m · Z: {hoverInfo.z.toFixed(1)}m
           </div>
@@ -723,16 +748,19 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         onOpenOemCatalog={() => setOemOpen(true)}
       />
 
-      {/* 3. Bottom-Left Scientific SPL Colorbar + Pro Style Switcher */}
-      <div className="no-print fixed left-3 bottom-3.5 z-20 glass-panel rounded-2xl px-3.5 py-2.5 hidden lg:flex flex-col gap-2 w-[264px]">
+      {/* 3. Bottom-Left Scientific SPL / STI Colorbar + Pro Style Switcher */}
+      <div className="no-print fixed left-3 bottom-3.5 z-20 glass-panel rounded-2xl px-3.5 py-2.5 hidden lg:flex flex-col gap-2 w-[296px]">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[11px] text-[#D1D5DB] font-semibold">SPL 色阶 (dB)</span>
-          <div className="flex items-center bg-[#090B0E] p-0.5 rounded-full border border-white/12 text-[10px]">
+          <span className="text-[11px] text-[#D1D5DB] font-semibold">
+            {isStiHeatmap ? `STI 清晰度 (底噪 ${metrics.ambientNoiseDb}dBA)` : 'SPL 色阶 (dB)'}
+          </span>
+          <div className="flex items-center bg-[#090B0E] p-0.5 rounded-full border border-white/12 text-[10px] shrink-0">
             {(
               [
-                { id: 'ease', label: '等声压色阶' },
+                { id: 'ease', label: '等声压' },
                 { id: 'turbo', label: '连续' },
-                { id: 'absolute', label: '绝对' }
+                { id: 'absolute', label: '绝对' },
+                { id: 'sti', label: 'STI' }
               ] as Array<{ id: HeatmapStyleMode; label: string }>
             ).map((opt) => (
               <button
@@ -753,15 +781,25 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           <div
             className="absolute -top-1 w-0.5 h-4 bg-white shadow"
             style={{ left: `${colorbarMarkerPct}%` }}
-            title={`目标声压 ${targetSPL} dB`}
+            title={isStiHeatmap ? 'IEC 60268-16 良好清晰度参考线 STI 0.60' : `目标声压 ${targetSPL} dB`}
           />
-          <div className="flex justify-between font-mono-num text-[10px] text-[#9CA3AF] mt-1">
-            <span>{scaleMinSPL}</span>
-            <span>{Math.round(scaleMinSPL + (scaleMaxSPL - scaleMinSPL) * 0.25)}</span>
-            <span className="text-white font-semibold">{targetSPL}★</span>
-            <span>{Math.round(scaleMinSPL + (scaleMaxSPL - scaleMinSPL) * 0.75)}</span>
-            <span>{scaleMaxSPL}</span>
-          </div>
+          {isStiHeatmap ? (
+            <div className="flex justify-between font-mono-num text-[10px] text-[#9CA3AF] mt-1">
+              <span>0.30</span>
+              <span>0.45</span>
+              <span className="text-white font-semibold">0.60★</span>
+              <span>0.75</span>
+              <span>0.85</span>
+            </div>
+          ) : (
+            <div className="flex justify-between font-mono-num text-[10px] text-[#9CA3AF] mt-1">
+              <span>{scaleMinSPL}</span>
+              <span>{Math.round(scaleMinSPL + (scaleMaxSPL - scaleMinSPL) * 0.25)}</span>
+              <span className="text-white font-semibold">{targetSPL}★</span>
+              <span>{Math.round(scaleMinSPL + (scaleMaxSPL - scaleMinSPL) * 0.75)}</span>
+              <span>{scaleMaxSPL}</span>
+            </div>
+          )}
         </div>
       </div>
 

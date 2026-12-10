@@ -1,7 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { MATERIAL_CATALOG } from '../data/catalog';
-import { computePointSPL, easeAcousticColor, getPillarCoords, turboColor } from '../engine/acoustics';
+import {
+  computePointAcousticSample,
+  easeAcousticColor,
+  getPillarCoords,
+  stiAcousticColor,
+  turboColor
+} from '../engine/acoustics';
 import type {
   CameraViewMode,
   DiagnosticItem,
@@ -16,6 +22,8 @@ export interface PinnedProbeInfo {
   x: number;
   z: number;
   spl: number;
+  sti?: number;
+  drRatioDb?: number;
   arrivals: Array<{
     speakerId: string;
     modelName: string;
@@ -27,7 +35,7 @@ export interface PinnedProbeInfo {
   delaySpreadMs: number;
 }
 
-export type HeatmapStyleMode = 'ease' | 'turbo' | 'absolute';
+export type HeatmapStyleMode = 'ease' | 'turbo' | 'absolute' | 'sti';
 
 export interface ImpulseTelemetry {
   active: boolean;
@@ -38,7 +46,9 @@ export interface ImpulseTelemetry {
 export interface ViewportCallbacks {
   onSelectSpeaker?: (id: string | null) => void;
   onMoveSpeaker?: (id: string, x: number, z: number) => void;
-  onHoverSPL?: (info: { spl: number; x: number; z: number; clientX: number; clientY: number } | null) => void;
+  onHoverSPL?: (
+    info: { spl: number; sti?: number; drRatioDb?: number; x: number; z: number; clientX: number; clientY: number } | null
+  ) => void;
   onDiagnosticProjections?: (coords: Array<{ id: string; x: number; y: number; visible: boolean }>) => void;
   onPinnedProbeChange?: (probe: PinnedProbeInfo | null) => void;
   onImpulseProgress?: (info: ImpulseTelemetry) => void;
@@ -59,6 +69,7 @@ export interface ViewportSyncState {
   accentColor: string;
   brandName: string;
   splGrid: Float32Array | null;
+  stiGrid?: Float32Array | null;
   gridW: number;
   gridH: number;
   diagnostics: DiagnosticItem[];
@@ -439,11 +450,15 @@ export class AcousticViewport3D {
     this.heatmapMesh.material.opacity = nextState.heatOpacity;
     const targetSPL = nextState.targetSPL ?? 86;
     const heatmapStyle = nextState.heatmapStyle ?? 'ease';
-    const heatKey = `${nextState.gridW}x${nextState.gridH}-${nextState.showContourGrid}-${targetSPL}-${heatmapStyle}-${nextState.room.L}x${nextState.room.W}-${nextState.splGrid ? nextState.splGrid[0]?.toFixed(2) + '_' + nextState.splGrid[Math.floor(nextState.splGrid.length * 0.37)]?.toFixed(2) + '_' + nextState.splGrid[Math.floor(nextState.splGrid.length / 2)]?.toFixed(2) + '_' + nextState.splGrid[nextState.splGrid.length - 1]?.toFixed(2) : 'none'}`;
-    if (nextState.splGrid && heatKey !== this.lastHeatmapKey) {
+    const activeGrid = heatmapStyle === 'sti' ? (nextState.stiGrid ?? nextState.splGrid) : nextState.splGrid;
+    const gridFingerprint = activeGrid
+      ? `${activeGrid[0]?.toFixed(3)}_${activeGrid[Math.floor(activeGrid.length * 0.37)]?.toFixed(3)}_${activeGrid[Math.floor(activeGrid.length / 2)]?.toFixed(3)}_${activeGrid[activeGrid.length - 1]?.toFixed(3)}`
+      : 'none';
+    const heatKey = `${nextState.gridW}x${nextState.gridH}-${nextState.showContourGrid}-${targetSPL}-${heatmapStyle}-${nextState.room.L}x${nextState.room.W}-${nextState.room.ambientNoiseDb ?? 42}-${gridFingerprint}`;
+    if (activeGrid && heatKey !== this.lastHeatmapKey) {
       this.lastHeatmapKey = heatKey;
       this.drawHeatmap(
-        nextState.splGrid,
+        activeGrid,
         nextState.gridW,
         nextState.gridH,
         nextState.showContourGrid,
@@ -1809,6 +1824,7 @@ export class AcousticViewport3D {
     const imgData = this.heatmapCtx.createImageData(cw, ch);
     const data = imgData.data;
 
+    const isSti = style === 'sti';
     // Professional dynamic range: tight ±9 dB around targetSPL makes ±1.5 dB acoustic structure vividly legible!
     const minSPL = style === 'absolute' ? 70 : targetSPL - 10;
     const maxSPL = style === 'absolute' ? 102 : targetSPL + 8;
@@ -1837,30 +1853,40 @@ export class AcousticViewport3D {
         const r2 = this.cubicHermite(sampleGrid(x1 - 1, y1 + 1), sampleGrid(x1, y1 + 1), sampleGrid(x1 + 1, y1 + 1), sampleGrid(x1 + 2, y1 + 1), fx);
         const r3 = this.cubicHermite(sampleGrid(x1 - 1, y1 + 2), sampleGrid(x1, y1 + 2), sampleGrid(x1 + 1, y1 + 2), sampleGrid(x1 + 2, y1 + 2), fx);
 
-        const spl = this.cubicHermite(r0, r1, r2, r3, fy);
-        splBuf[py * cw + px] = spl;
+        const rawVal = this.cubicHermite(r0, r1, r2, r3, fy);
+        const val = isSti ? Math.max(0, Math.min(0.99, rawVal)) : rawVal;
+        splBuf[py * cw + px] = val;
 
-        // Color mapping: EASE mode uses crisp 1.5 dB scientific iso-bands blended smoothly at boundaries
-        let normT = (spl - minSPL) / span;
-        if (style === 'ease') {
-          const bandStep = 1.5;
-          const quantized = Math.floor(spl / bandStep) * bandStep + bandStep * 0.5;
-          const qT = (quantized - minSPL) / span;
-          normT = qT * 0.82 + normT * 0.18;
+        let rgb: [number, number, number];
+        if (isSti) {
+          const bandStep = 0.05;
+          const quantized = Math.floor(val / bandStep) * bandStep + bandStep * 0.5;
+          const blended = quantized * 0.72 + val * 0.28;
+          rgb = stiAcousticColor(blended);
+        } else {
+          // Color mapping: EASE mode uses crisp 1.5 dB scientific iso-bands blended smoothly at boundaries
+          let normT = (val - minSPL) / span;
+          if (style === 'ease') {
+            const bandStep = 1.5;
+            const quantized = Math.floor(val / bandStep) * bandStep + bandStep * 0.5;
+            const qT = (quantized - minSPL) / span;
+            normT = qT * 0.82 + normT * 0.18;
+          }
+          rgb = style === 'turbo' ? turboColor(normT) : easeAcousticColor(normT);
         }
 
-        const [r, g, b] = style === 'turbo' ? turboColor(normT) : easeAcousticColor(normT);
         const idx = (py * cw + px) * 4;
-        data[idx] = r;
-        data[idx + 1] = g;
-        data[idx + 2] = b;
+        data[idx] = rgb[0];
+        data[idx + 1] = rgb[1];
+        data[idx + 2] = rgb[2];
         data[idx + 3] = 255;
       }
     }
 
-    // 2. Gradient-Normalized Anti-Aliased Iso-SPL Contours (zero staircase jaggies!)
-    const minorStep = style === 'ease' ? 1.5 : 3.0;
-    const majorStep = 3.0;
+    // 2. Gradient-Normalized Anti-Aliased Iso-SPL / Iso-STI Contours (zero staircase jaggies!)
+    const minorStep = isSti ? 0.05 : style === 'ease' ? 1.5 : 3.0;
+    const majorStep = isSti ? 0.1 : 3.0;
+    const minGrad = isSti ? 0.00008 : 0.004;
 
     for (let py = 1; py < ch - 1; py++) {
       const row = py * cw;
@@ -1870,9 +1896,9 @@ export class AcousticViewport3D {
         const gx = (splBuf[i + 1] - splBuf[i - 1]) * 0.5;
         const gy = (splBuf[i + cw] - splBuf[i - cw]) * 0.5;
         const grad = Math.hypot(gx, gy);
-        if (grad < 0.004) continue;
+        if (grad < minGrad) continue;
 
-        // Distance in pixels to nearest major (3 dB) & minor (1.5 dB) iso-contour
+        // Distance in pixels to nearest major (3 dB / 0.10 STI) & minor (1.5 dB / 0.05 STI) iso-contour
         const majPhase = Math.abs((((val / majorStep) % 1) + 1) % 1 - 0.5);
         const majDistPx = ((0.5 - majPhase) * majorStep) / grad;
 
@@ -1881,7 +1907,7 @@ export class AcousticViewport3D {
         if (majDistPx < 1.35) {
           lineStrength = Math.max(0, 1 - majDistPx / 1.35) * 0.62;
           isMajor = true;
-        } else if (style === 'ease') {
+        } else if (style === 'ease' || isSti) {
           const minPhase = Math.abs((((val / minorStep) % 1) + 1) % 1 - 0.5);
           const minDistPx = ((0.5 - minPhase) * minorStep) / grad;
           if (minDistPx < 0.95) {
@@ -1941,8 +1967,8 @@ export class AcousticViewport3D {
           // Skip labels that would sit underneath a structural pillar column
           if (pillarList.some((p) => Math.hypot(worldX - p.x, worldZ - p.z) < p.r + 0.72)) continue;
           const v = splBuf[py * cw + px];
-          if (v < 45) continue;
-          const label = `${v.toFixed(1)}`;
+          if (isSti ? v <= 0.01 : v < 45) continue;
+          const label = isSti ? `${v.toFixed(2)}` : `${v.toFixed(1)}`;
           const boxW = 42;
           const boxH = 19;
           ctx.fillStyle = 'rgba(6, 9, 14, 0.72)';
@@ -2574,15 +2600,27 @@ export class AcousticViewport3D {
 
     arrivals.sort((a, b) => a.delayMs - b.delayMs);
     const pillars = getPillarCoords(st.room);
-    const ismContext = st.usePrecisionISM ? { room: st.room, materials: st.materials } : undefined;
-    const spl = computePointSPL(x, He, z, st.speakers, st.catalog, st.freq, pillars, ismContext);
+    const sample = computePointAcousticSample(
+      x,
+      He,
+      z,
+      st.speakers,
+      st.catalog,
+      st.freq,
+      pillars,
+      st.room,
+      st.materials,
+      Boolean(st.usePrecisionISM)
+    );
     const minDelayMs = arrivals[0]?.delayMs ?? 0;
     const maxDelayMs = arrivals[arrivals.length - 1]?.delayMs ?? 0;
 
     this.callbacks.onPinnedProbeChange?.({
       x: Number(x.toFixed(2)),
       z: Number(z.toFixed(2)),
-      spl: Number(spl.toFixed(1)),
+      spl: Number(sample.totalSPL.toFixed(1)),
+      sti: Number(sample.sti.toFixed(2)),
+      drRatioDb: sample.drRatioDb,
       arrivals,
       minDelayMs,
       maxDelayMs,
@@ -2818,10 +2856,7 @@ export class AcousticViewport3D {
         this.hoverProbeObj.position.set(pt.x, this.currentState.room.He, pt.z);
       }
       const pillars = getPillarCoords(this.currentState.room);
-      const ismContext = this.currentState.usePrecisionISM
-        ? { room: this.currentState.room, materials: this.currentState.materials }
-        : undefined;
-      const spl = computePointSPL(
+      const sample = computePointAcousticSample(
         pt.x,
         this.currentState.room.He,
         pt.z,
@@ -2829,10 +2864,14 @@ export class AcousticViewport3D {
         this.currentState.catalog,
         this.currentState.freq,
         pillars,
-        ismContext
+        this.currentState.room,
+        this.currentState.materials,
+        Boolean(this.currentState.usePrecisionISM)
       );
       this.callbacks.onHoverSPL?.({
-        spl,
+        spl: sample.totalSPL,
+        sti: sample.sti,
+        drRatioDb: sample.drRatioDb,
         x: pt.x,
         z: pt.z,
         clientX: e.clientX,

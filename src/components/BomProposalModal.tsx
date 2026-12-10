@@ -387,7 +387,7 @@ export function BomProposalModal({
                   <div className="font-bold text-sm text-[#111827]">3D 声场仿真技术方案与报价书</div>
                   <div className="font-mono-num mt-0.5">日期：{todayStr} · 有效期 {pricing.validityDays} 天</div>
                   <div className="font-mono-num text-[10px] text-[#059669] mt-0.5 font-semibold">
-                    参数校验码：{compliance.verifyCode} · {compliance.engineMode === 'ISM_HYBRID' ? 'ISM 6面一阶反射' : '直达声仿真'}
+                    参数校验码：{compliance.verifyCode} · {compliance.engineMode === 'ISM_HYBRID' ? 'ISM 指向性反射+扩散场' : '直达声仿真'} · 底噪 {metrics.ambientNoiseDb} dBA
                   </div>
                 </div>
               </div>
@@ -524,8 +524,12 @@ export function BomProposalModal({
                         实测 / 第三方复核误差对标记录（共 {benchmarkSummary.filledCount} 个有效测点）
                       </div>
                       <div className="font-mono-num text-[11px] text-[#047857] font-semibold">
-                        MAE ±{benchmarkSummary.maeDb?.toFixed(2)} dB · RMSE {benchmarkSummary.rmseDb?.toFixed(2)} dB · 最大偏差{' '}
-                        {benchmarkSummary.maxAbsErrorDb?.toFixed(2)} dB
+                        原始MAE ±{benchmarkSummary.maeDb?.toFixed(2)} dB · 平均偏差 Bias{' '}
+                        {benchmarkSummary.biasDb !== null
+                          ? `${benchmarkSummary.biasDb > 0 ? '+' : ''}${benchmarkSummary.biasDb.toFixed(2)}`
+                          : '--'}{' '}
+                        dB · 去偏空间MAE ±{benchmarkSummary.calibratedMaeDb?.toFixed(2)} dB · RMSE{' '}
+                        {benchmarkSummary.calibratedRmseDb?.toFixed(2)} dB
                         {measuredRt60 !== null && measuredRt60 !== undefined
                           ? ` · 实测RT60 ${measuredRt60.toFixed(2)}s (预测 ${metrics.rt60[1000].toFixed(2)}s)`
                           : ''}
@@ -539,7 +543,8 @@ export function BomProposalModal({
                           <th className="py-1 px-2">对标来源</th>
                           <th className="py-1 px-2 text-right">仿真预测</th>
                           <th className="py-1 px-2 text-right">实测/复核值</th>
-                          <th className="py-1 px-2 text-right">偏差</th>
+                          <th className="py-1 px-2 text-right">原始偏差</th>
+                          <th className="py-1 px-2 text-right">去偏空间偏差</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E5E7EB] font-mono-num">
@@ -556,8 +561,13 @@ export function BomProposalModal({
                               <td className="py-1 px-2 text-right font-semibold text-[#111827]">
                                 {e.measuredSPL?.toFixed(1)} dB
                               </td>
-                              <td className="py-1 px-2 text-right font-semibold text-[#047857]">
+                              <td className="py-1 px-2 text-right text-[#4B5563]">
                                 {e.errorDb !== null ? `${e.errorDb > 0 ? '+' : ''}${e.errorDb.toFixed(2)} dB` : '--'}
+                              </td>
+                              <td className="py-1 px-2 text-right font-semibold text-[#047857]">
+                                {e.calibratedErrorDb !== null
+                                  ? `${e.calibratedErrorDb > 0 ? '+' : ''}${e.calibratedErrorDb.toFixed(2)} dB`
+                                  : '--'}
                               </td>
                             </tr>
                           ))}

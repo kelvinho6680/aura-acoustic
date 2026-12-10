@@ -113,7 +113,8 @@ export function VerificationModal({
         catalog,
         freq,
         pillars,
-        usePrecisionISM ? { room, materials } : undefined
+        usePrecisionISM ? { room, materials } : undefined,
+        { room, materials }
       ),
     [probeX, probeY, probeZ, speakers, catalog, freq, pillars, usePrecisionISM, room, materials]
   );
@@ -447,7 +448,7 @@ export function VerificationModal({
                     </div>
                   </div>
                   <div className="bg-black/50 rounded-lg px-2.5 py-1.5 border border-white/10">
-                    <div className="text-[10px] text-[#9CA3AF]">ISM 1阶反射增益</div>
+                    <div className="text-[10px] text-[#9CA3AF]">反射+扩散净增益</div>
                     <div className="font-mono-num text-base font-bold text-[#38BDF8] mt-0.5">
                       {usePrecisionISM ? `+${breakdown.ismNetGainDb.toFixed(2)} dB` : '未开启'}
                     </div>
@@ -459,6 +460,44 @@ export function VerificationModal({
                     <div className="text-[10px] text-[#D1D5DB]">最终合成总声压 ({freq})</div>
                     <div style={{ color: accent }} className="font-mono-num text-base font-bold mt-0.5">
                       {breakdown.totalCombinedSPL.toFixed(2)} dB
+                    </div>
+                  </div>
+                </div>
+
+                {/* Secondary per-point acoustic field telemetry (Early / Diffuse / D/R / IEC MTF STI) */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs pt-1 border-t border-white/8">
+                  <div className="bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/8">
+                    <div className="text-[10px] text-[#9CA3AF]">早期有用声 (直达+≤50ms)</div>
+                    <div className="font-mono-num text-sm font-semibold text-white mt-0.5">
+                      {breakdown.totalEarlySPL.toFixed(2)} dB
+                    </div>
+                  </div>
+                  <div className="bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/8">
+                    <div className="text-[10px] text-[#9CA3AF]">稳态扩散混响声压</div>
+                    <div className="font-mono-num text-sm font-semibold text-[#38BDF8] mt-0.5">
+                      {usePrecisionISM && breakdown.totalDiffuseSPL > 0
+                        ? `${breakdown.totalDiffuseSPL.toFixed(2)} dB`
+                        : '仅直达模式'}
+                    </div>
+                  </div>
+                  <div className="bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/8">
+                    <div className="text-[10px] text-[#9CA3AF]">该点直达/混响比 (D/R)</div>
+                    <div className="font-mono-num text-sm font-semibold text-white mt-0.5">
+                      {breakdown.drRatioDb > 0 ? '+' : ''}
+                      {breakdown.drRatioDb.toFixed(1)} dB
+                    </div>
+                  </div>
+                  <div className="bg-black/40 rounded-lg px-2.5 py-1.5 border border-white/8">
+                    <div className="text-[10px] text-[#9CA3AF]">
+                      IEC MTF 清晰度 (底噪 {breakdown.ambientNoiseDb} dBA)
+                    </div>
+                    <div
+                      style={{
+                        color: breakdown.sti >= 0.6 ? accent : breakdown.sti >= 0.45 ? '#F59E0B' : '#F87171'
+                      }}
+                      className="font-mono-num text-sm font-bold mt-0.5"
+                    >
+                      STI {breakdown.sti.toFixed(2)}
                     </div>
                   </div>
                 </div>
@@ -506,15 +545,38 @@ export function VerificationModal({
                                     ? `实测极坐标 (${sp.polarFileName})`
                                     : '标称覆盖角理论模型'}
                               </div>
-                              {isExpanded && sp.ismReflections.length > 0 && (
-                                <div className="mt-2 pt-2 border-t border-white/10 grid grid-cols-2 sm:grid-cols-3 gap-1.5 font-mono-num text-[10px]">
-                                  {sp.ismReflections.map((ref) => (
-                                    <div key={ref.surface} className="bg-black/60 px-2 py-1 rounded border border-white/8">
-                                      <span className="text-[#9CA3AF]">{ref.surface}:</span>{' '}
-                                      <span className="text-white">{ref.distanceM}m</span> · R={ref.reflectivity} ·{' '}
-                                      <span className="text-[#38BDF8]">{ref.spl}dB</span>
+                              {isExpanded && (
+                                <div className="mt-2 pt-2 border-t border-white/10 space-y-1.5 font-mono-num text-[10px]">
+                                  <div className="flex flex-wrap items-center gap-2 text-[#9CA3AF]">
+                                    <span>
+                                      指向性因数 <strong className="text-white">Q = {sp.directivityQ}</strong>
+                                    </span>
+                                    <span>·</span>
+                                    <span>
+                                      稳态扩散混响贡献{' '}
+                                      <strong className="text-[#38BDF8]">
+                                        {sp.diffuseSPL > 0 ? `${sp.diffuseSPL.toFixed(1)} dB` : '--'}
+                                      </strong>
+                                    </span>
+                                  </div>
+                                  {sp.ismReflections.length > 0 && (
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+                                      {sp.ismReflections.map((ref) => (
+                                        <div key={ref.surface} className="bg-black/60 px-2 py-1 rounded border border-white/8">
+                                          <div className="flex items-center justify-between gap-1">
+                                            <span className="text-[#D1D5DB]">{ref.surface}</span>
+                                            <span className={ref.isEarly ? 'text-emerald-400' : 'text-amber-400'}>
+                                              +{ref.delayMs}ms ({ref.isEarly ? '早期' : '迟到'})
+                                            </span>
+                                          </div>
+                                          <div className="text-[#9CA3AF] mt-0.5">
+                                            {ref.distanceM}m · 离轴 {ref.angleHDeg}°/{ref.angleVDeg}° (-{ref.dirAttenDb}dB) · R=
+                                            {ref.reflectivity} · <span className="text-[#38BDF8]">{ref.spl}dB</span>
+                                          </div>
+                                        </div>
+                                      ))}
                                     </div>
-                                  ))}
+                                  )}
                                 </div>
                               )}
                             </td>
@@ -547,9 +609,9 @@ export function VerificationModal({
                 <code className="font-mono-num text-[#D1D5DB]">
                   L_d = L_ref - 20·log10(r) - {breakdown.airAbsCoeff}·r - D(θ_H, θ_V) - L_shadow
                 </code>
-                ；全场总声压按能量非相干叠加{' '}
-                <code className="font-mono-num text-[#D1D5DB]">L_total = 10·log10(Σ 10^(L_i / 10))</code>
-                。点击表格中任意一行可展开查看 6 个边界的一阶镜像距离与反射贡献。
+                ；开启 ISM 精算时同步叠加 6 面指向性镜面反射（含发射角指向性 D 与 50ms 早/迟分界）及 Hopkins-Stryker 稳态扩散混响{' '}
+                <code className="font-mono-num text-[#D1D5DB]">E_diff = (1-ᾱ)·E_ref·16π/(Q·R_eff)</code>
+                ；清晰度按 IEC 60268-16 14 调制频率 Schroeder MTF 联立底噪 {breakdown.ambientNoiseDb} dBA 求解。点击任意音箱行可展开明细。
               </div>
             </div>
           )}
@@ -598,8 +660,8 @@ export function VerificationModal({
                 </div>
               </div>
 
-              {/* Error KPI Cards */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 text-xs">
+              {/* Error KPI Cards (Raw vs Gain-Offset Calibrated Spatial Fit) */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
                 <div className="rounded-xl bg-[#0B0E13] border border-white/12 p-3">
                   <div className="text-[11px] text-[#9CA3AF]">有效对标点数</div>
                   <div className="font-mono-num text-lg font-bold text-white mt-0.5">
@@ -607,7 +669,7 @@ export function VerificationModal({
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#0B0E13] border border-white/12 p-3">
-                  <div className="text-[11px] text-[#9CA3AF]">平均绝对误差 (MAE)</div>
+                  <div className="text-[11px] text-[#9CA3AF]">原始绝对误差 (MAE)</div>
                   <div
                     style={{
                       color:
@@ -623,23 +685,67 @@ export function VerificationModal({
                   >
                     {benchmarkSummary.maeDb !== null ? `±${benchmarkSummary.maeDb.toFixed(2)} dB` : '--'}
                   </div>
-                </div>
-                <div className="rounded-xl bg-[#0B0E13] border border-white/12 p-3">
-                  <div className="text-[11px] text-[#9CA3AF]">均方根误差 (RMSE)</div>
-                  <div className="font-mono-num text-lg font-bold text-white mt-0.5">
-                    {benchmarkSummary.rmseDb !== null ? `${benchmarkSummary.rmseDb.toFixed(2)} dB` : '--'}
+                  <div className="font-mono-num text-[10px] text-[#6B7280] mt-0.5">
+                    RMSE {benchmarkSummary.rmseDb !== null ? `${benchmarkSummary.rmseDb.toFixed(2)} dB` : '--'}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#0B0E13] border border-white/12 p-3">
-                  <div className="text-[11px] text-[#9CA3AF]">最大单点偏差</div>
-                  <div className="font-mono-num text-lg font-bold text-white mt-0.5">
-                    {benchmarkSummary.maxAbsErrorDb !== null ? `${benchmarkSummary.maxAbsErrorDb.toFixed(2)} dB` : '--'}
+                  <div className="text-[11px] text-[#9CA3AF]">平均增益偏差 (Bias)</div>
+                  <div className="font-mono-num text-lg font-bold text-[#38BDF8] mt-0.5">
+                    {benchmarkSummary.biasDb !== null
+                      ? `${benchmarkSummary.biasDb > 0 ? '+' : ''}${benchmarkSummary.biasDb.toFixed(2)} dB`
+                      : '--'}
+                  </div>
+                  <div className="text-[10px] text-[#6B7280] mt-0.5">功放/基准电平偏移</div>
+                </div>
+                <div
+                  style={{
+                    borderColor:
+                      benchmarkSummary.calibratedMaeDb !== null && benchmarkSummary.calibratedMaeDb <= 1.5
+                        ? `${accent}66`
+                        : 'rgba(255,255,255,0.12)'
+                  }}
+                  className="rounded-xl bg-[#0B0E13] border p-3"
+                >
+                  <div className="text-[11px] text-[#D1D5DB]">去偏空间误差 (MAE)</div>
+                  <div
+                    style={{
+                      color:
+                        benchmarkSummary.calibratedMaeDb === null
+                          ? '#9CA3AF'
+                          : benchmarkSummary.calibratedMaeDb <= 1.5
+                            ? accent
+                            : benchmarkSummary.calibratedMaeDb <= 3.0
+                              ? '#F59E0B'
+                              : '#F87171'
+                    }}
+                    className="font-mono-num text-lg font-bold mt-0.5"
+                  >
+                    {benchmarkSummary.calibratedMaeDb !== null ? `±${benchmarkSummary.calibratedMaeDb.toFixed(2)} dB` : '--'}
+                  </div>
+                  <div className="font-mono-num text-[10px] text-[#6B7280] mt-0.5">
+                    RMSE{' '}
+                    {benchmarkSummary.calibratedRmseDb !== null ? `${benchmarkSummary.calibratedRmseDb.toFixed(2)} dB` : '--'}
                   </div>
                 </div>
                 <div className="rounded-xl bg-[#0B0E13] border border-white/12 p-3">
-                  <div className="text-[11px] text-[#9CA3AF]">±2 dB 命中率</div>
+                  <div className="text-[11px] text-[#9CA3AF]">去偏最大偏差</div>
+                  <div className="font-mono-num text-lg font-bold text-white mt-0.5">
+                    {benchmarkSummary.calibratedMaxAbsErrorDb !== null
+                      ? `${benchmarkSummary.calibratedMaxAbsErrorDb.toFixed(2)} dB`
+                      : '--'}
+                  </div>
+                  <div className="font-mono-num text-[10px] text-[#6B7280] mt-0.5">
+                    原始最大 {benchmarkSummary.maxAbsErrorDb !== null ? `${benchmarkSummary.maxAbsErrorDb.toFixed(2)} dB` : '--'}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[#0B0E13] border border-white/12 p-3">
+                  <div className="text-[11px] text-[#9CA3AF]">±2 dB 空间命中率</div>
                   <div style={{ color: accent }} className="font-mono-num text-lg font-bold mt-0.5">
-                    {benchmarkSummary.within2DbPct !== null ? `${benchmarkSummary.within2DbPct}%` : '--'}
+                    {benchmarkSummary.calibratedWithin2DbPct !== null ? `${benchmarkSummary.calibratedWithin2DbPct}%` : '--'}
+                  </div>
+                  <div className="font-mono-num text-[10px] text-[#6B7280] mt-0.5">
+                    原始命中 {benchmarkSummary.within2DbPct !== null ? `${benchmarkSummary.within2DbPct}%` : '--'}
                   </div>
                 </div>
               </div>
@@ -696,7 +802,8 @@ export function VerificationModal({
                         <th className="py-2 px-2 font-semibold">对标来源</th>
                         <th className="py-2 px-2.5 font-semibold text-right">AURA 预测</th>
                         <th className="py-2 px-2.5 font-semibold text-right">实测 / EASE 值 (dB)</th>
-                        <th className="py-2 px-2.5 font-semibold text-right">误差 ΔdB</th>
+                        <th className="py-2 px-2.5 font-semibold text-right">原始 ΔdB</th>
+                        <th className="py-2 px-2.5 font-semibold text-right">去偏空间 ΔdB</th>
                         <th className="py-2 px-2 text-center">删</th>
                       </tr>
                     </thead>
@@ -784,6 +891,26 @@ export function VerificationModal({
                                 }}
                               >
                                 {pt.errorDb > 0 ? `+${pt.errorDb.toFixed(2)}` : pt.errorDb.toFixed(2)}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-1.5 px-2.5 text-right font-mono-num font-bold">
+                            {pt.calibratedErrorDb === null ? (
+                              <span className="text-[#6B7280]">--</span>
+                            ) : (
+                              <span
+                                style={{
+                                  color:
+                                    Math.abs(pt.calibratedErrorDb) <= 1.5
+                                      ? accent
+                                      : Math.abs(pt.calibratedErrorDb) <= 3.0
+                                        ? '#F59E0B'
+                                        : '#F87171'
+                                }}
+                              >
+                                {pt.calibratedErrorDb > 0
+                                  ? `+${pt.calibratedErrorDb.toFixed(2)}`
+                                  : pt.calibratedErrorDb.toFixed(2)}
                               </span>
                             )}
                           </td>

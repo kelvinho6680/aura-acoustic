@@ -1,6 +1,7 @@
 import { ChevronLeft, Crosshair, Home, Layers, Plus, Settings2, Speaker } from 'lucide-react';
 import { useState } from 'react';
 import { MATERIAL_CATALOG, ROOM_TEMPLATES } from '../data/catalog';
+import { DEFAULT_AMBIENT_NOISE_DB } from '../engine/acoustics';
 import { formatCurrency } from '../engine/bomEngine';
 import { hasUsableMeasuredPolar } from '../engine/polarParser';
 import type {
@@ -226,6 +227,29 @@ export function LeftWorkbench({
                       onChange={(e) => onRoomChange({ He: parseFloat(e.target.value) })}
                       className="aura-slider"
                     />
+                  </div>
+                  <div>
+                    <div className="flex justify-between text-xs mb-1.5">
+                      <span className="text-[#9CA3AF]">环境本底噪声</span>
+                      <span style={{ color: accent }} className="font-mono-num font-medium">
+                        {room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB} dBA
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={30}
+                      max={80}
+                      step={1}
+                      value={room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB}
+                      onChange={(e) => onRoomChange({ ambientNoiseDb: parseInt(e.target.value, 10) })}
+                      className="aura-slider"
+                    />
+                    <div className="flex justify-between text-[10px] text-[#6B7280] mt-1">
+                      <span>会议 35</span>
+                      <span>报告厅 42</span>
+                      <span>展厅 60</span>
+                      <span>嘈杂场馆 75+</span>
+                    </div>
                   </div>
                 </div>
 

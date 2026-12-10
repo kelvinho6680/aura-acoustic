@@ -165,6 +165,11 @@ export function WaveDemoToolbar({
               <span style={{ color: accentColor }} className="font-mono-num text-sm font-bold">
                 {pinnedProbe.spl.toFixed(1)} dB
               </span>
+              {typeof pinnedProbe.sti === 'number' && (
+                <span className="font-mono-num text-[11px] font-semibold px-1.5 py-0.5 rounded bg-white/10 text-emerald-300">
+                  STI {pinnedProbe.sti.toFixed(2)}
+                </span>
+              )}
               <button
                 onClick={onClearProbe}
                 title="取消固定探针"

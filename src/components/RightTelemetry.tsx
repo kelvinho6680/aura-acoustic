@@ -130,10 +130,10 @@ export function RightTelemetry({
               className={`px-2 py-0.5 rounded-full border flex items-center gap-1 transition ${
                 usePrecisionISM ? 'font-semibold' : 'border-white/15 text-[#9CA3AF] hover:text-white'
               }`}
-              title="切换 6 面一阶镜像源法 (ISM) 反射精算引擎"
+              title="切换 6 面指向性一阶镜像源 (ISM) + 稳态扩散混响精算引擎"
             >
               <Cpu className="w-3 h-3" />
-              {usePrecisionISM ? 'ISM 6面反射精算' : '直达声极速模式'}
+              {usePrecisionISM ? 'ISM 反射+扩散精算' : '直达声极速模式'}
             </button>
             <button
               onClick={onOpenVerify}

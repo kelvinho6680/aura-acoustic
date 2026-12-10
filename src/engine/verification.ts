@@ -9,7 +9,14 @@ import type {
   RoomConfig,
   SpeakerModel
 } from '../types/acoustic';
-import { computePointSPL, computeRT60, getPillarCoords } from './acoustics';
+import {
+  computePointAcousticSample,
+  computePointSPL,
+  computePointSPLBreakdown,
+  computeRT60,
+  DEFAULT_AMBIENT_NOISE_DB,
+  getPillarCoords
+} from './acoustics';
 import { hasUsableMeasuredPolar } from './polarParser';
 
 export interface PhysicsVerificationCheck {
@@ -138,15 +145,15 @@ export function runPhysicsVerificationSuite(
   const solverRt = computeRT60(room, materials);
   const errRt = Math.abs(solverRt.rt[1000] - expectedRt1k);
 
-  // 5. 1st-order ISM boundary reflection energy monotonicity: Hard room > Soft room > Direct only
-  const testRoom: RoomConfig = { L: 16, W: 10, H: 4, He: 1.2, ceilingType: 'flat', pillars: false };
+  // 5. 1st-order directional ISM + diffuse reverberant energy monotonicity: Hard room > Soft room > Direct only
+  const testRoom: RoomConfig = { L: 16, W: 10, H: 4, He: 1.2, ceilingType: 'flat', pillars: false, ambientNoiseDb: 42 };
   const roomSp: PlacedSpeaker = { ...singleSp, x: -6, y: 3.2, z: 0, pan: 0, tilt: -10 };
   const softMat: MaterialSelection = { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' };
   const hardMat: MaterialSelection = { ceiling: 'gypsum', wall: 'glass', floor: 'marble' };
   const splDirect = computePointSPL(2, 1.2, 0, [roomSp], [refModel], '1000', []);
   const splSoftISM = computePointSPL(2, 1.2, 0, [roomSp], [refModel], '1000', [], { room: testRoom, materials: softMat });
   const splHardISM = computePointSPL(2, 1.2, 0, [roomSp], [refModel], '1000', [], { room: testRoom, materials: hardMat });
-  const ismMonotonic = splHardISM > splSoftISM && splSoftISM > splDirect && splHardISM - splDirect < 6.0;
+  const ismMonotonic = splHardISM > splSoftISM && splSoftISM > splDirect && splHardISM - splDirect < 14.0;
 
   // 6. High-frequency air absorption check at 15m on-axis (250Hz: 0.001 dB/m vs 4kHz: 0.028 dB/m)
   const spl15_250 = computePointSPL(15, 2, 0, [singleSp], [refModel], '250', []);
@@ -154,6 +161,61 @@ export function runPhysicsVerificationSuite(
   const actualAirDiff = spl15_250 - spl15_4k;
   const expectedAirDiff = (0.028 - 0.001) * 15; // 0.405 dB
   const errAir = Math.abs(actualAirDiff - expectedAirDiff);
+
+  // 7. Directional ISM aiming sensitivity: Pan=+45° faces -Z left wall (Three.js +Y right-hand rule) vs Pan=-45° away
+  const spTowardWall: PlacedSpeaker = { ...singleSp, x: -3, y: 2.0, z: -2.0, pan: 45, tilt: 0 };
+  const spAwayWall: PlacedSpeaker = { ...singleSp, x: -3, y: 2.0, z: -2.0, pan: -45, tilt: 0 };
+  const bdToward = computePointSPLBreakdown(1, 2.0, -2.0, [spTowardWall], [refModel], '1000', [], {
+    room: testRoom,
+    materials: hardMat
+  });
+  const bdAway = computePointSPLBreakdown(1, 2.0, -2.0, [spAwayWall], [refModel], '1000', [], {
+    room: testRoom,
+    materials: hardMat
+  });
+  const leftWallToward = bdToward.speakers[0]?.ismReflections.find((r) => r.surface.includes('-Z'))?.spl ?? 0;
+  const leftWallAway = bdAway.speakers[0]?.ismReflections.find((r) => r.surface.includes('-Z'))?.spl ?? 0;
+  const ismAimDelta = leftWallToward - leftWallAway;
+  const ismAimPass = ismAimDelta > 6.0;
+
+  // 8. IEC 60268-16 Schroeder MTF STI monotonicity with reverberation & ambient noise
+  const sampleQuietSoft = computePointAcousticSample(
+    2,
+    1.2,
+    0,
+    [roomSp],
+    [refModel],
+    '1000',
+    [],
+    { ...testRoom, ambientNoiseDb: 35 },
+    softMat,
+    true
+  );
+  const sampleNoisySoft = computePointAcousticSample(
+    2,
+    1.2,
+    0,
+    [roomSp],
+    [refModel],
+    '1000',
+    [],
+    { ...testRoom, ambientNoiseDb: 75 },
+    softMat,
+    true
+  );
+  const sampleQuietHard = computePointAcousticSample(
+    2,
+    1.2,
+    0,
+    [roomSp],
+    [refModel],
+    '1000',
+    [],
+    { ...testRoom, ambientNoiseDb: 35 },
+    hardMat,
+    true
+  );
+  const stiMonotonic = sampleQuietSoft.sti > sampleQuietHard.sti && sampleQuietSoft.sti > sampleNoisySoft.sti;
 
   const checks: PhysicsVerificationCheck[] = [
     {
@@ -206,11 +268,11 @@ export function runPhysicsVerificationSuite(
     },
     {
       id: 'ism-monotonic',
-      name: '一阶镜像源 (ISM) 反射物理单调性',
-      law: '硬质反射面能量增量 > 吸声材质 > 纯直达声',
-      setup: '16×10×4m 空间 8m 处：直达 vs 吸声 ISM vs 玻璃大理石 ISM',
-      formula: 'L_hardISM > L_softISM > L_direct',
-      expectedDisplay: '严格递增且增幅 < 6 dB',
+      name: '指向性 ISM + 扩散混响场单调性',
+      law: '硬质混响室总声压 > 吸声室总声压 > 纯直达自由场',
+      setup: '16×10×4m 空间 8m 处：直达 vs 吸声 ISM+扩散 vs 玻璃大理石 ISM+扩散',
+      formula: 'L_hard(ISM+Diff) > L_soft(ISM+Diff) > L_direct',
+      expectedDisplay: '严格递增且能量守恒 (<14 dB)',
       actualDisplay: `${splDirect.toFixed(1)} → ${splSoftISM.toFixed(1)} → ${splHardISM.toFixed(1)} dB`,
       errorDisplay: `硬质 +${(splHardISM - splDirect).toFixed(2)} dB`,
       toleranceDisplay: '单调且守恒',
@@ -227,6 +289,30 @@ export function runPhysicsVerificationSuite(
       errorDisplay: `${errAir.toFixed(4)} dB`,
       toleranceDisplay: '≤ 0.01 dB',
       pass: errAir <= 0.01
+    },
+    {
+      id: 'ism-directional',
+      name: '镜像源真实指向性发射角响应',
+      law: '音箱朝向左侧墙 (-Z) 的一阶镜面反射声压显著高于背离侧墙',
+      setup: '对称测点对比 Pan=+45° 朝向左侧墙 vs Pan=-45° 背离左侧墙',
+      formula: 'L_leftWall(+45°) - L_leftWall(-45°) > 6.0 dB',
+      expectedDisplay: 'ΔL > +6.0 dB',
+      actualDisplay: `+${ismAimDelta.toFixed(2)} dB`,
+      errorDisplay: `朝墙 ${leftWallToward.toFixed(1)} vs ${leftWallAway.toFixed(1)} dB`,
+      toleranceDisplay: '指向性生效',
+      pass: ismAimPass
+    },
+    {
+      id: 'sti-mtf-physics',
+      name: 'IEC 60268-16 MTF 清晰度物理单调性',
+      law: '混响增长或本底噪声升高时，逐点 STI 严格下降',
+      setup: '8m 测点对比：吸声35dBA vs 吸声75dBA vs 玻璃大理石35dBA',
+      formula: 'STI(吸声静音) > max(STI(强底噪), STI(硬质强混响))',
+      expectedDisplay: '严格递减',
+      actualDisplay: `${sampleQuietSoft.sti.toFixed(2)} → 噪${sampleNoisySoft.sti.toFixed(2)} / 硬${sampleQuietHard.sti.toFixed(2)}`,
+      errorDisplay: `噪声降 -${(sampleQuietSoft.sti - sampleNoisySoft.sti).toFixed(2)}`,
+      toleranceDisplay: '单调收敛',
+      pass: stiMonotonic
     }
   ];
 
@@ -279,6 +365,8 @@ export interface BenchmarkPointEvaluation extends BenchmarkPoint {
   simulatedSPL: number;
   errorDb: number | null; // simulated - measured
   absErrorDb: number | null;
+  calibratedErrorDb: number | null; // (simulated - measured) - mean bias (spatial shape error)
+  calibratedAbsErrorDb: number | null;
 }
 
 export interface BenchmarkSummary {
@@ -290,7 +378,12 @@ export interface BenchmarkSummary {
   maxAbsErrorDb: number | null;
   within2DbPct: number | null;
   within3DbPct: number | null;
+  calibratedMaeDb: number | null;
+  calibratedRmseDb: number | null;
+  calibratedMaxAbsErrorDb: number | null;
+  calibratedWithin2DbPct: number | null;
   grade: 'EXCELLENT' | 'GOOD' | 'REVIEW' | 'EMPTY';
+  spatialGrade: 'EXCELLENT' | 'GOOD' | 'REVIEW' | 'EMPTY';
   evaluations: BenchmarkPointEvaluation[];
 }
 
@@ -306,7 +399,7 @@ export function evaluateBenchmarkSuite(
   const pillars = getPillarCoords(room);
   const ismContext = usePrecisionISM ? { room, materials } : undefined;
 
-  const evaluations: BenchmarkPointEvaluation[] = points.map((pt) => {
+  const rawEvaluations = points.map((pt) => {
     const sim = Number(
       computePointSPL(pt.x, pt.y, pt.z, speakers, catalog, freq, pillars, ismContext).toFixed(2)
     );
@@ -316,11 +409,13 @@ export function evaluateBenchmarkSuite(
       ...pt,
       simulatedSPL: sim,
       errorDb: err,
-      absErrorDb: err !== null ? Number(Math.abs(err).toFixed(2)) : null
+      absErrorDb: err !== null ? Number(Math.abs(err).toFixed(2)) : null,
+      calibratedErrorDb: null as number | null,
+      calibratedAbsErrorDb: null as number | null
     };
   });
 
-  const valid = evaluations.filter((e) => e.errorDb !== null && e.absErrorDb !== null);
+  const valid = rawEvaluations.filter((e) => e.errorDb !== null && e.absErrorDb !== null);
   if (valid.length === 0) {
     return {
       totalPoints: points.length,
@@ -331,8 +426,13 @@ export function evaluateBenchmarkSuite(
       maxAbsErrorDb: null,
       within2DbPct: null,
       within3DbPct: null,
+      calibratedMaeDb: null,
+      calibratedRmseDb: null,
+      calibratedMaxAbsErrorDb: null,
+      calibratedWithin2DbPct: null,
       grade: 'EMPTY',
-      evaluations
+      spatialGrade: 'EMPTY',
+      evaluations: rawEvaluations
     };
   }
 
@@ -355,17 +455,51 @@ export function evaluateBenchmarkSuite(
   }
 
   const n = valid.length;
+  const meanBias = sumSigned / n;
   const maeDb = Number((sumAbs / n).toFixed(2));
   const rmseDb = Number(Math.sqrt(sumSq / n).toFixed(2));
-  const biasDb = Number((sumSigned / n).toFixed(2));
+  const biasDb = Number(meanBias.toFixed(2));
   const maxAbsErrorDb = Number(maxAbs.toFixed(2));
   const within2DbPct = Number(((w2 / n) * 100).toFixed(0));
   const within3DbPct = Number(((w3 / n) * 100).toFixed(0));
+
+  // Offset-calibrated spatial distribution error (separates overall amp/gain offset from 3D spatial accuracy)
+  let calSumAbs = 0;
+  let calSumSq = 0;
+  let calMaxAbs = 0;
+  let calW2 = 0;
+
+  const evaluations: BenchmarkPointEvaluation[] = rawEvaluations.map((ev) => {
+    if (ev.errorDb === null) return ev;
+    const calErr = Number((ev.errorDb - meanBias).toFixed(2));
+    const calAbs = Number(Math.abs(calErr).toFixed(2));
+    calSumAbs += calAbs;
+    calSumSq += calErr * calErr;
+    if (calAbs > calMaxAbs) calMaxAbs = calAbs;
+    if (calAbs <= 2.0) calW2++;
+    return {
+      ...ev,
+      calibratedErrorDb: calErr,
+      calibratedAbsErrorDb: calAbs
+    };
+  });
+
+  const calibratedMaeDb = Number((calSumAbs / n).toFixed(2));
+  const calibratedRmseDb = Number(Math.sqrt(calSumSq / n).toFixed(2));
+  const calibratedMaxAbsErrorDb = Number(calMaxAbs.toFixed(2));
+  const calibratedWithin2DbPct = Number(((calW2 / n) * 100).toFixed(0));
 
   const grade: BenchmarkSummary['grade'] =
     maeDb <= 1.5 && maxAbsErrorDb <= 3.0
       ? 'EXCELLENT'
       : maeDb <= 3.0
+        ? 'GOOD'
+        : 'REVIEW';
+
+  const spatialGrade: BenchmarkSummary['spatialGrade'] =
+    calibratedMaeDb <= 1.5 && calibratedMaxAbsErrorDb <= 3.0
+      ? 'EXCELLENT'
+      : calibratedMaeDb <= 3.0
         ? 'GOOD'
         : 'REVIEW';
 
@@ -378,7 +512,12 @@ export function evaluateBenchmarkSuite(
     maxAbsErrorDb,
     within2DbPct,
     within3DbPct,
+    calibratedMaeDb,
+    calibratedRmseDb,
+    calibratedMaxAbsErrorDb,
+    calibratedWithin2DbPct,
     grade,
+    spatialGrade,
     evaluations
   };
 }
@@ -434,13 +573,13 @@ export function downloadBenchmarkCsv(
 ): void {
   const lines = [
     `# AURA 声场仿真 vs 实测/第三方复核误差对标报表`,
-    `# 项目: ${projectName} | 频段: ${freq} | 求解模式: ${usePrecisionISM ? 'ISM_6面一阶反射' : '直达声'} | 生成时间: ${new Date().toLocaleString('zh-CN')}`,
-    `# 汇总: 有效点=${summary.filledCount}/${summary.totalPoints}, MAE=${summary.maeDb ?? '--'} dB, RMSE=${summary.rmseDb ?? '--'} dB, Bias=${summary.biasDb ?? '--'} dB, MaxErr=${summary.maxAbsErrorDb ?? '--'} dB`,
-    '测点名称,X(m),Y(m),Z(m),基准来源,AURA仿真(dB),实测/复核值(dB),误差(dB),绝对误差(dB)'
+    `# 项目: ${projectName} | 频段: ${freq} | 求解模式: ${usePrecisionISM ? 'ISM指向性一阶反射+扩散混响场' : '直达声'} | 生成时间: ${new Date().toLocaleString('zh-CN')}`,
+    `# 汇总: 有效点=${summary.filledCount}/${summary.totalPoints}, 原始MAE=${summary.maeDb ?? '--'} dB, 平均增益偏差Bias=${summary.biasDb ?? '--'} dB, 去偏空间MAE=${summary.calibratedMaeDb ?? '--'} dB, 去偏RMSE=${summary.calibratedRmseDb ?? '--'} dB, 原始RMSE=${summary.rmseDb ?? '--'} dB, MaxErr=${summary.maxAbsErrorDb ?? '--'} dB`,
+    '测点名称,X(m),Y(m),Z(m),基准来源,AURA仿真(dB),实测/复核值(dB),原始误差(dB),原始绝对误差(dB),去偏空间误差(dB),去偏绝对误差(dB)'
   ];
   for (const e of summary.evaluations) {
     lines.push(
-      `${e.label},${e.x},${e.y},${e.z},${BENCHMARK_SOURCE_LABELS[e.source]},${e.simulatedSPL},${e.measuredSPL ?? ''},${e.errorDb ?? ''},${e.absErrorDb ?? ''}`
+      `${e.label},${e.x},${e.y},${e.z},${BENCHMARK_SOURCE_LABELS[e.source]},${e.simulatedSPL},${e.measuredSPL ?? ''},${e.errorDb ?? ''},${e.absErrorDb ?? ''},${e.calibratedErrorDb ?? ''},${e.calibratedAbsErrorDb ?? ''}`
     );
   }
   const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
@@ -475,17 +614,34 @@ export function downloadEaseCrossCheckPackage(params: {
   const mFloor = MATERIAL_CATALOG.floor.find((m) => m.id === materials.floor) || MATERIAL_CATALOG.floor[0];
   const pillars = getPillarCoords(room);
   const ismContext = usePrecisionISM ? { room, materials } : undefined;
-  const probes = buildStandardProbeGrid(room).map((p) => ({
-    label: p.label,
-    x: p.x,
-    y: p.y,
-    z: p.z,
-    auraSPL_1kHz: Number(computePointSPL(p.x, p.y, p.z, speakers, catalog, '1000', pillars, ismContext).toFixed(2)),
-    auraSPL_4kHz: Number(computePointSPL(p.x, p.y, p.z, speakers, catalog, '4000', pillars, ismContext).toFixed(2))
-  }));
+  const ambientNoiseDb = room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB;
+  const probes = buildStandardProbeGrid(room).map((p) => {
+    const sample1k = computePointAcousticSample(
+      p.x,
+      p.y,
+      p.z,
+      speakers,
+      catalog,
+      '1000',
+      pillars,
+      room,
+      materials,
+      usePrecisionISM
+    );
+    return {
+      label: p.label,
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      auraSPL_1kHz: Number(sample1k.totalSPL.toFixed(2)),
+      auraSPL_4kHz: Number(computePointSPL(p.x, p.y, p.z, speakers, catalog, '4000', pillars, ismContext).toFixed(2)),
+      auraDR_1kHz_dB: sample1k.drRatioDb,
+      auraSTI_1kHz: Number(sample1k.sti.toFixed(3))
+    };
+  });
 
   const payload = {
-    schema: 'AURA-ACOUSTIC-CROSSCHECK-V1',
+    schema: 'AURA-ACOUSTIC-CROSSCHECK-V2',
     exportedAt: new Date().toISOString(),
     projectName,
     coordinateSystem: {
@@ -496,9 +652,10 @@ export function downloadEaseCrossCheckPackage(params: {
       aimingConvention: 'Pan=0 faces +X; Tilt=-90 faces straight down (-Y)'
     },
     solverConfig: {
-      engineMode: usePrecisionISM ? 'DIRECT + 1ST_ORDER_ISM_6_SURFACES' : 'DIRECT_FREE_FIELD',
+      engineMode: usePrecisionISM ? 'DIRECT + DIRECTIONAL_1ST_ORDER_ISM + DIFFUSE_REVERB_FIELD' : 'DIRECT_FREE_FIELD',
       activeFreqBand: freq,
       targetSPL_dB: targetSPL,
+      ambientNoise_dBA: ambientNoiseDb,
       phaseMode: 'Incoherent energy summation (no comb-filtering/phase)'
     },
     room: {
@@ -506,6 +663,7 @@ export function downloadEaseCrossCheckPackage(params: {
       width_m: room.W,
       height_m: room.H,
       earHeight_m: room.He,
+      ambientNoise_dBA: ambientNoiseDb,
       volume_m3: Number((room.L * room.W * room.H).toFixed(2)),
       pillars
     },
@@ -578,7 +736,10 @@ export function downloadEaseCrossCheckPackage(params: {
       .join('\n');
 
     const probeLines = probes
-      .map((p) => `  ${p.label} (${p.x}, ${p.y}, ${p.z})m -> 1kHz: ${p.auraSPL_1kHz} dB | 4kHz: ${p.auraSPL_4kHz} dB`)
+      .map(
+        (p) =>
+          `  ${p.label} (${p.x}, ${p.y}, ${p.z})m -> 1kHz: ${p.auraSPL_1kHz} dB | 4kHz: ${p.auraSPL_4kHz} dB | D/R: ${p.auraDR_1kHz_dB > 0 ? '+' : ''}${p.auraDR_1kHz_dB} dB | STI: ${p.auraSTI_1kHz}`
+      )
       .join('\n');
 
     content = [
@@ -587,11 +748,11 @@ export function downloadEaseCrossCheckPackage(params: {
       '========================================================================',
       `项目名称: ${projectName}`,
       `导出时间: ${new Date().toLocaleString('zh-CN')}`,
-      `求解模式: ${usePrecisionISM ? '直达声 + 6面一阶镜像源反射 (ISM)' : '纯直达自由场'} | 叠加方式: 非相干能量叠加`,
+      `求解模式: ${usePrecisionISM ? '直达声 + 6面指向性一阶镜像源反射(ISM) + 稳态扩散混响声场' : '纯直达自由场'} | 本底噪声: ${ambientNoiseDb} dBA | 叠加方式: 非相干能量叠加`,
       '',
       '[1. 房间几何与坐标系]',
       `  长(L)×宽(W)×高(H) = ${room.L}m × ${room.W}m × ${room.H}m (容积 V = ${payload.room.volume_m3} m³)`,
-      `  听音面高度 He = ${room.He} m | 结构柱数量 = ${pillars.length}`,
+      `  听音面高度 He = ${room.He} m | 环境本底噪声 = ${ambientNoiseDb} dBA | 结构柱数量 = ${pillars.length}`,
       '  坐标系说明: 原点(0,0,0)位于地面几何中心；X向(-L/2舞台 -> +L/2后排)；Y向上；Z向(-W/2左 -> +W/2右)',
       '',
       '[2. 界面建声吸声系数 (250Hz / 1kHz / 4kHz)]',
@@ -605,14 +766,14 @@ export function downloadEaseCrossCheckPackage(params: {
       '[4. AURA 仿真汇总指标]',
       `  平均声压 (${freq}): ${payload.predictedSummary.avgSPL_dB} dB | 均匀度: ±${payload.predictedSummary.uniformity_dB} dB`,
       `  艾润混响 RT60: 250Hz=${payload.predictedSummary.rt60_s['250Hz']}s | 1kHz=${payload.predictedSummary.rt60_s['1000Hz']}s | 4kHz=${payload.predictedSummary.rt60_s['4000Hz']}s`,
-      `  临界距离推算 D/R = ${payload.predictedSummary.drRatio_dB} dB | 估算 STI = ${payload.predictedSummary.sti_estimated}`,
+      `  逐点平均 D/R = ${payload.predictedSummary.drRatio_dB} dB | 逐点 IEC MTF STI = ${payload.predictedSummary.sti_estimated}`,
       '',
       '[5. 标准交叉复核测点 (供在 EASE 5 / 现场声级计逐点比对)]',
       probeLines,
       '',
       '[6. 模型边界说明]',
-      '  本软件为售前 3D 物理快速估算引擎，基于球面波反平方律、艾润混响与 1 阶镜像反射。',
-      '  不含相位干涉/梳状滤波、高阶散射光线追踪及完整 IEC 60268-16 MTF 计算。',
+      '  本软件为售前 3D 物理快速仿真引擎，基于球面波反平方律、指向性 1 阶镜像反射 (ISM)、Hopkins-Stryker 扩散混响场与逐点 14 调制频率 Schroeder MTF STI 模型。',
+      '  不含相位干涉/梳状滤波、高阶散射光线追踪 (Ray Tracing)、不规则曲面漫反射及完整 7 倍频带 IEC 60268-16 加权。',
       '  建议在正式施工深化或招投标定标阶段，按上述完全一致的参数在正版 EASE 5 + 厂家真实 .gll 中复算，',
       '  竣工验收以具备 CMA/CNAS 资质的第三方现场实测报告为准。',
       '========================================================================'
@@ -645,27 +806,27 @@ export const ALGORITHM_TRANSPARENCY_ITEMS: AlgorithmTransparencyItem[] = [
     limitation: '多只音箱采用非相干能量叠加，不含相位干涉、梳状滤波与线阵耦合'
   },
   {
-    module: '早期反射 (ISM)',
-    formula: '6 面长方体一阶镜像源，按反射率 (1 - α) 衰减并叠加早反射能量',
-    scope: '反映墙面/顶棚/地面装修材质改变对声压与清晰度的趋势影响',
-    limitation: '仅计算 1 阶镜像源，未包含高阶反射、声线追踪 (Ray Tracing) 与不规则曲面散射'
+    module: '指向性一阶反射 (ISM)',
+    formula: '6 面长方体精确镜面发射向量 → 评估音箱 Pan/Tilt 与实测 H/V 指向性 D(θ_H, θ_V) + (1 - α) 反射衰减，按 50 ms 区分早期有用反射与迟到反射',
+    scope: '真实响应音箱摆位、指向角朝向和墙/顶/地装修材质对局部反射声与清晰度的影响',
+    limitation: '一阶离散镜像反射，未包含二阶及以上几何追踪或不规则曲面散射'
   },
   {
-    module: '混响时间 (RT60)',
-    formula: '艾润公式：RT60 = 0.161·V / (-S·ln(1 - ᾱ) + 4mV)',
-    scope: '严格按当前房间容积、表面积和 250Hz / 1kHz / 4kHz 吸声系数解析计算',
-    limitation: '假定室内为均匀扩散声场，未考虑声能分布不均、耦合空间或低频驻波模式'
+    module: '稳态扩散混响声场',
+    formula: 'Hopkins-Stryker 扩散项 E_diff = (1 - ᾱ) · E_ref · 16π / (Q · R_eff)，指向性因数 Q 由球面数值积分自动求解',
+    scope: '真实刻画远场混响声压抬升与临界距离效应，避免高混响大厅后排声压偏低失真',
+    limitation: '基于长方体均匀扩散统计假设，未考虑耦合空间或局部强吸声非对称扩散'
   },
   {
-    module: '语言传输指数 (STI)',
-    formula: '基于 RT60、临界距离 D/R 比及声压分布标准差的工程估算模型',
-    scope: '快速评估不同方案与建声材质对语言清晰度的改善方向',
-    limitation: '并非 IEC 60268-16 标准 7 频带×14 调制频率 MTF 完整求解，未计入现场本底噪声'
+    module: '逐点语言清晰度 (STI)',
+    formula: 'IEC 60268-16 Schroeder 14 调制频率 MTF(F)（0.63–12.5 Hz），联立逐点早期有用声、晚期混响尾能、艾润 RT60 与可调环境本底噪声 (dBA)',
+    scope: '逐格生成 3D STI 清晰度热力图，直观定位混响模糊区与高底噪失真区',
+    limitation: '当前按选定分析频段执行单频带 14 调制频率 MTF，未展开 7 倍频带掩蔽加权'
   },
   {
-    module: '声场热力图色阶',
-    formula: '每 1.5 dB 分段色带 + 3 dB 等声压线（参考行业主流可视化色标）',
-    scope: '直观呈现前后排声压落差、覆盖盲区和过强热点',
-    limitation: '本引擎为独立自研前端物理求解器，并非 AFMG EASE 5 原生内核计算输出'
+    module: '实测对标去偏误差分析',
+    formula: '分离平均增益偏差 Bias = mean(ΔL) 与去偏空间误差 ΔL_cal = ΔL - Bias',
+    scope: '区分功放电平标定差与 3D 空间衰减分布准确度，客观评估仿真一致性',
+    limitation: '需配合现场校准声级计或正版 EASE 5 复算结果逐点录入核验'
   }
 ];
