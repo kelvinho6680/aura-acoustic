@@ -1915,7 +1915,8 @@ export function generateThreeTierProposals(
   estimateTotalFn: (speakers: PlacedSpeaker[]) => number,
   usePrecisionISM = false
 ): TierProposal[] {
-  const isSmallOrRetail = room.L <= 12 || room.sceneType === 'meeting' || room.sceneType === 'retail';
+  const isSpeechSmall = room.sceneType === 'meeting' || room.sceneType === 'classroom';
+  const isSmallOrRetail = room.L <= 12 || isSpeechSmall || room.sceneType === 'retail';
 
   const econSpeakers = isSmallOrRetail
     ? generateCeilingPlan(room, catalog, freq, targetSPL, 'A', usePrecisionISM, materials).speakers
@@ -1926,7 +1927,7 @@ export function generateThreeTierProposals(
         materials
       }).speakers;
 
-  const stdSpeakers = room.sceneType === 'meeting'
+  const stdSpeakers = isSpeechSmall
     ? generateMainPALayout(room, catalog, freq, targetSPL, {
         useColumns: true,
         forceFills: false,
@@ -1944,7 +1945,7 @@ export function generateThreeTierProposals(
 
   const flagSpeakers = room.sceneType === 'retail'
     ? generateCeilingPlan(room, catalog, freq, targetSPL, 'B', usePrecisionISM, materials).speakers
-    : room.sceneType === 'meeting'
+    : isSpeechSmall
       ? generateMainPALayout(room, catalog, freq, targetSPL, {
           useColumns: true,
           forceFills: true,

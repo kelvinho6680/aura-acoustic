@@ -83,7 +83,12 @@ function loadStoredBrand(): BrandConfig {
     const raw = localStorage.getItem(STORAGE_BRAND_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as BrandConfig;
-      if (parsed && parsed.brandName && parsed.salesCard) return parsed;
+      if (parsed && parsed.brandName && parsed.salesCard) {
+        // Heal stale accent colors saved by the old brand-switch behavior: preset-based brands
+        // always re-anchor to the preset's own accent (mainstream catalogs = AURA green)
+        const preset = OEM_BRAND_PRESETS.find((p) => p.brand.id === parsed.id);
+        return preset ? { ...parsed, accentColor: preset.brand.accentColor } : parsed;
+      }
     }
   } catch {
     // ignore
@@ -316,6 +321,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     clientY: number;
   } | null>(null);
   const diagElsRef = useRef<Record<string, HTMLDivElement | null>>({});
+  const diagPosRef = useRef<Record<string, { x: number; y: number; visible: boolean }>>({});
+  const lastHoverKeyRef = useRef<string>('');
 
   // Toast notifications
   const [toastMsg, setToastMsg] = useState<string>('');
@@ -420,19 +427,32 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         onMoveSpeaker: (id, x, z) => {
           setSpeakers((prev) => prev.map((s) => (s.id === id ? { ...s, x, z } : s)));
         },
-        onHoverSPL: (info) => setHoverInfo(info),
+        onHoverSPL: (info) => {
+          // Skip React re-render unless the readout or tooltip position meaningfully changed
+          const key = info
+            ? `${info.spl.toFixed(1)}|${(info.sti ?? 0).toFixed(2)}|${info.x.toFixed(1)}|${info.z.toFixed(1)}|${Math.round(info.clientX / 4)}|${Math.round(info.clientY / 4)}`
+            : '';
+          if (key === lastHoverKeyRef.current) return;
+          lastHoverKeyRef.current = key;
+          setHoverInfo(info);
+        },
         onPinnedProbeChange: (probe) => setPinnedProbe(probe),
         onImpulseProgress: (info) => setImpulseInfo(info),
         onDiagnosticProjections: (coords) => {
           coords.forEach((c) => {
             const el = diagElsRef.current[c.id];
             if (!el) return;
+            const prev = diagPosRef.current[c.id];
+            const rx = Math.round(c.x * 2) * 0.5;
+            const ry = Math.round(c.y * 2) * 0.5;
+            if (prev && prev.visible === c.visible && prev.x === rx && prev.y === ry) return;
+            diagPosRef.current[c.id] = { x: rx, y: ry, visible: c.visible };
             if (!c.visible) {
               el.style.opacity = '0';
             } else {
               el.style.opacity = '1';
-              el.style.left = `${c.x}px`;
-              el.style.top = `${c.y}px`;
+              el.style.left = `${rx}px`;
+              el.style.top = `${ry}px`;
             }
           });
         }
@@ -571,6 +591,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       W: tpl.W,
       H: tpl.H,
       He: tpl.He,
+      seatingRakeDeg: tpl.seatingRakeDeg ?? 0,
+      ambientNoiseDb: tpl.ambientNoiseDb,
       ceilingType: tpl.ceilingType,
       pillars: tpl.pillars,
       sceneType: tpl.id
@@ -578,6 +600,9 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     setRoom(nextRoom);
     setMaterials(tpl.defaultMaterials);
     setTargetSPL(tpl.defaultTargetSPL);
+    if (tpl.defaultGbStandardId) {
+      setGbStandardId(tpl.defaultGbStandardId);
+    }
     setProjectName(`${tpl.name}_3D声场方案`);
     vpRef.current?.clearPinnedProbe();
     handleRunMainPA(nextRoom, tpl.defaultMaterials, tpl.defaultTargetSPL);
@@ -712,9 +737,23 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   const handleApplyOemPreset = (presetId: string) => {
     const preset = OEM_BRAND_PRESETS.find((p) => p.brand.id === presetId);
     if (!preset) return;
-    setBrand({ ...preset.brand });
-    setCatalog(preset.catalog.map((m) => ({ ...m })));
-    showToast(`已切换为「${preset.brand.brandName}」白标品牌与产品库`);
+    const nextCatalog = preset.catalog.map((m) => ({ ...m }));
+    // Preset accent is the single source of truth (mainstream catalogs are pinned to AURA green);
+    // only the user's uploaded custom logo carries over between brand catalogs
+    setBrand({ ...preset.brand, logoDataUrl: brand.logoDataUrl });
+    setCatalog(nextCatalog);
+    setPricing((p) => ({ ...p, overrides: {} }));
+    // Ensure any previously placed custom modelId maps cleanly to a matching speaker type in the new brand catalog
+    setSpeakers((prev) =>
+      prev.map((sp) => {
+        if (nextCatalog.some((m) => m.id === sp.modelId)) return sp;
+        const oldModel = catalog.find((m) => m.id === sp.modelId);
+        const fallback =
+          nextCatalog.find((m) => m.type === (oldModel?.type || 'point')) || nextCatalog[0];
+        return fallback ? { ...sp, modelId: fallback.id } : sp;
+      })
+    );
+    showToast(`已切换至「${preset.brand.brandName}」产品库（${nextCatalog.length}款型号），声场与报价已实时同步`);
   };
 
   const selectedSpeaker = speakers.find((s) => s.id === selectedSpeakerId) || null;
@@ -844,16 +883,39 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           setSelectedSpeakerId(null);
           showToast('已清空全部音箱');
         }}
+        onApplyBrandPreset={handleApplyOemPreset}
         onOpenOemCatalog={() => setOemOpen(true)}
       />
 
-      {/* 3. Unified Bottom-Left Viewport Dock (Wave Demo + Freq/Layers + Scientific SPL/STI Colorbar) */}
+      {/* 3. Slim Scientific SPL / STI Colorbar Legend (Bottom-Left) + Live Impulse / Probe HUD */}
       <WaveDemoToolbar
         accentColor={brand.accentColor}
+        impulseInfo={impulseInfo}
+        pinnedProbe={pinnedProbe}
+        onClearProbe={() => vpRef.current?.clearPinnedProbe()}
+        heatmapStyle={heatmapStyle}
+        onHeatmapStyleChange={setHeatmapStyle}
+        ambientNoiseDb={metrics.ambientNoiseDb}
+        targetSPL={targetSPL}
+        scaleMinSPL={scaleMinSPL}
+        scaleMaxSPL={scaleMaxSPL}
+        colorbarGradient={colorbarGradient}
+        colorbarMarkerPct={colorbarMarkerPct}
+      />
+
+      {/* 4. Unified Right Real-Time Acoustic Telemetry & Zero-Scroll Control Deck */}
+      <RightTelemetry
+        brand={brand}
         viewMode={viewMode}
         onViewModeChange={handleViewModeChange}
+        heatmapStyle={heatmapStyle}
+        onHeatmapStyleChange={setHeatmapStyle}
         freq={freq}
         onFreqChange={setFreq}
+        targetSPL={targetSPL}
+        onTargetSPLChange={setTargetSPL}
+        heatOpacity={heatOpacity}
+        onHeatOpacityChange={setHeatOpacity}
         showFurniture={showFurniture}
         onToggleFurniture={() => setShowFurniture((v) => !v)}
         showCones={showCones}
@@ -865,7 +927,6 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         waveSpeed={waveSpeed}
         audioEnabled={audioEnabled}
         impulseInfo={impulseInfo}
-        pinnedProbe={pinnedProbe}
         onToggleWaveAnim={() => {
           setWaveAnimEnabled((v) => {
             const next = !v;
@@ -896,32 +957,17 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           });
         }}
         onTriggerImpulse={handleTriggerImpulse}
-        onClearProbe={() => vpRef.current?.clearPinnedProbe()}
-        heatmapStyle={heatmapStyle}
-        onHeatmapStyleChange={setHeatmapStyle}
-        ambientNoiseDb={metrics.ambientNoiseDb}
-        targetSPL={targetSPL}
-        scaleMinSPL={scaleMinSPL}
-        scaleMaxSPL={scaleMaxSPL}
-        colorbarGradient={colorbarGradient}
-        colorbarMarkerPct={colorbarMarkerPct}
-      />
-
-      {/* 4. Right Real-Time Acoustic Telemetry & Live Inspector */}
-      <RightTelemetry
-        brand={brand}
-        freq={freq}
-        targetSPL={targetSPL}
         metrics={metrics}
         compliance={compliance}
         gbStandardId={gbStandardId}
         usePrecisionISM={usePrecisionISM}
         coherentPhase={coherentPhase}
-        activeSpeakerCount={activeSpeakers.length}
+        activeSpeakers={activeSpeakers}
+        catalog={catalog}
         selectedSpeaker={selectedSpeaker}
         selectedModel={selectedModel}
         ghostMode={ghostMode}
-        bom={bom}
+        onSelectSpeaker={(id) => setSelectedSpeakerId(id)}
         onGbStandardChange={(id) => {
           setGbStandardId(id);
           showToast(`已切换核验国标：GB/T 28049 (${id})`);

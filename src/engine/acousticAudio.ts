@@ -69,5 +69,15 @@ export function playAcousticImpulse(rt60Sec: number, avgSPL: number): void {
 
   noiseSrc.connect(filter);
   filter.connect(master);
+  noiseSrc.onended = () => {
+    try {
+      noiseSrc.disconnect();
+      filter.disconnect();
+      oscGain.disconnect();
+      master.disconnect();
+    } catch {
+      // ignore
+    }
+  };
   noiseSrc.start(now + 0.01);
 }

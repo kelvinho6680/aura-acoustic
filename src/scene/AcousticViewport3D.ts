@@ -189,6 +189,12 @@ export class AcousticViewport3D {
   private pinnedProbeGroup = new THREE.Group();
   private pinnedProbeRings: THREE.Mesh<THREE.RingGeometry, THREE.MeshBasicMaterial>[] = [];
   private pointerDownClient = { x: 0, y: 0 };
+  private pendingPointerX = 0;
+  private pendingPointerY = 0;
+  private pointerDirty = false;
+  private lastHoverCellX = Number.NaN;
+  private lastHoverCellZ = Number.NaN;
+  private lastHoverSample: { totalSPL: number; sti: number; drRatioDb: number } | null = null;
 
   // Dynamic acoustic propagation clock & impulse burst state
   private animTime = 0;
@@ -231,7 +237,26 @@ export class AcousticViewport3D {
   private raycaster = new THREE.Raycaster();
   private mouseNDC = new THREE.Vector2();
   private dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private tmpCutawayOffset = new THREE.Vector3();
+  private tmpCutawayDir = new THREE.Vector3();
+  private tmpRayPoint = new THREE.Vector3();
+  private tmpPhotonHidden = new THREE.Vector3(0, -100, 0);
+  private tmpProjVec = new THREE.Vector3();
+  private tmpDragHit = new THREE.Vector3();
+  private diagCoordsScratch: Array<{ id: string; x: number; y: number; visible: boolean }> = [];
+
   private isDraggingSpeaker = false;
+  private isContextLost = false;
+  private isTabHidden = typeof document !== 'undefined' && document.hidden;
+  private needsRender = true;
+  private lastRenderMs = 0;
+  private activeInteractionUntilMs = 0;
+  private viewportWidth = 1;
+  private viewportHeight = 1;
+  private lastCameraDiagSig = '';
+  private diagDirty = true;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private backdropGroup = new THREE.Group();
   private animFrameId = 0;
   private disposed = false;
 
@@ -247,6 +272,8 @@ export class AcousticViewport3D {
 
     const width = Math.max(1, container.clientWidth);
     const height = Math.max(1, container.clientHeight);
+    this.viewportWidth = width;
+    this.viewportHeight = height;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x06090e);
@@ -258,13 +285,16 @@ export class AcousticViewport3D {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
-      preserveDrawingBuffer: true,
+      stencil: false,
       powerPreference: 'high-performance'
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.computeSafePixelRatio(width, height));
     this.renderer.setSize(width, height);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Scene is static between syncs: render shadow maps on demand instead of every frame
+    this.renderer.shadowMap.autoUpdate = false;
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -274,6 +304,8 @@ export class AcousticViewport3D {
     this.renderer.domElement.style.height = '100%';
     this.renderer.domElement.style.touchAction = 'none';
     this.container.appendChild(this.renderer.domElement);
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
 
     this.scene.environment = this.createStudioEnvMap();
 
@@ -288,6 +320,7 @@ export class AcousticViewport3D {
     this.controls.autoRotate = this.desiredAutoRotate;
     this.controls.autoRotateSpeed = 0.7;
     this.controls.addEventListener('start', this.onControlsStart);
+    this.controls.addEventListener('change', this.onControlsChange);
 
     // Architectural Lighting Rig
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x181c20, 0.7);
@@ -296,8 +329,8 @@ export class AcousticViewport3D {
     this.keyLight = new THREE.DirectionalLight(0xfff4e4, 1.45);
     this.keyLight.position.set(14, 24, 16);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.width = 2048;
-    this.keyLight.shadow.mapSize.height = 2048;
+    this.keyLight.shadow.mapSize.width = 1024;
+    this.keyLight.shadow.mapSize.height = 1024;
     this.keyLight.shadow.camera.near = 2;
     this.keyLight.shadow.camera.far = 70;
     this.keyLight.shadow.bias = -0.0005;
@@ -367,8 +400,11 @@ export class AcousticViewport3D {
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(this.container);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
 
-    this.animate();
+    if (!this.isTabHidden) {
+      this.animate();
+    }
   }
 
   private createStudioEnvMap(): THREE.Texture {
@@ -377,28 +413,43 @@ export class AcousticViewport3D {
     const envScene = new THREE.Scene();
     envScene.background = new THREE.Color(0x0b0e12);
 
-    const topPanel = new THREE.Mesh(new THREE.PlaneGeometry(18, 10), new THREE.MeshBasicMaterial({ color: 0xffe4bc }));
+    const g1 = new THREE.PlaneGeometry(18, 10);
+    const m1 = new THREE.MeshBasicMaterial({ color: 0xffe4bc });
+    const topPanel = new THREE.Mesh(g1, m1);
     topPanel.position.set(0, 10, 0);
     topPanel.rotation.x = Math.PI / 2;
     envScene.add(topPanel);
 
-    const side1 = new THREE.Mesh(new THREE.PlaneGeometry(12, 5), new THREE.MeshBasicMaterial({ color: 0xbfe8ff }));
+    const g2 = new THREE.PlaneGeometry(12, 5);
+    const m2 = new THREE.MeshBasicMaterial({ color: 0xbfe8ff });
+    const side1 = new THREE.Mesh(g2, m2);
     side1.position.set(12, 4, 0);
     side1.rotation.y = -Math.PI / 2;
     envScene.add(side1);
 
-    const side2 = new THREE.Mesh(new THREE.PlaneGeometry(10, 3), new THREE.MeshBasicMaterial({ color: 0x00e599 }));
+    const g3 = new THREE.PlaneGeometry(10, 3);
+    const m3 = new THREE.MeshBasicMaterial({ color: 0x00e599 });
+    const side2 = new THREE.Mesh(g3, m3);
     side2.position.set(-12, 3, 6);
     side2.rotation.y = Math.PI / 2;
     envScene.add(side2);
 
     const envRT = pmrem.fromScene(envScene, 0.04);
+    this.envRenderTarget = envRT;
+    g1.dispose();
+    m1.dispose();
+    g2.dispose();
+    m2.dispose();
+    g3.dispose();
+    m3.dispose();
     pmrem.dispose();
     return envRT.texture;
   }
 
   public sync(nextState: ViewportSyncState) {
     this.currentState = nextState;
+    this.needsRender = true;
+    this.diagDirty = true;
 
     const roomKey = JSON.stringify({
       r: nextState.room,
@@ -597,6 +648,8 @@ export class AcousticViewport3D {
       this.controls.autoRotate = this.desiredAutoRotate;
       this.controls.update();
       this.updateSmartCutaway(0, true);
+      this.needsRender = true;
+      this.diagDirty = true;
       return;
     }
 
@@ -704,6 +757,7 @@ export class AcousticViewport3D {
   /** Fires a synchronized multi-speaker 0 ms -> 65 ms physical acoustic test impulse across the hall. */
   public triggerImpulseBurst() {
     this.impulseActive = true;
+    this.needsRender = true;
     this.impulseElapsedSec = 0;
     this.waveAnimGroup.visible = true;
     this.callbacks.onImpulseProgress?.({ active: true, timeMs: 0, radiusM: 0 });
@@ -816,13 +870,26 @@ export class AcousticViewport3D {
     return { perspective, plan2d };
   }
 
+  private computeSafePixelRatio(width: number, height: number): number {
+    const rawDpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const maxPixels = 3_200_000;
+    const area = Math.max(1, width * height);
+    if (area * rawDpr * rawDpr <= maxPixels) return rawDpr;
+    return Math.max(1, Math.sqrt(maxPixels / area));
+  }
+
   private handleResize() {
     if (this.disposed) return;
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
+    this.viewportWidth = width;
+    this.viewportHeight = height;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.computeSafePixelRatio(width, height));
     this.renderer.setSize(width, height);
+    this.needsRender = true;
+    this.diagDirty = true;
   }
 
   private getProceduralMaterialSet(category: 'wall' | 'floor' | 'ceiling', matId: string): ProceduralMatSet {
@@ -1123,19 +1190,28 @@ export class AcousticViewport3D {
   }
 
   private disposeGroupChildren(grp: THREE.Group) {
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>();
     while (grp.children.length > 0) {
       const obj = grp.children.pop()!;
       obj.traverse((child) => {
-        if ((child as THREE.Mesh).geometry) {
-          (child as THREE.Mesh).geometry.dispose();
+        if (child instanceof THREE.InstancedMesh) {
+          child.dispose();
         }
+        const geo = (child as THREE.Mesh).geometry;
+        if (geo) geometries.add(geo);
         const mat = (child as THREE.Mesh).material;
         if (mat) {
-          const mats = Array.isArray(mat) ? mat : [mat];
-          mats.forEach((m) => m.dispose());
+          if (Array.isArray(mat)) {
+            mat.forEach((m) => materials.add(m));
+          } else {
+            materials.add(mat);
+          }
         }
       });
     }
+    geometries.forEach((g) => g.dispose());
+    materials.forEach((m) => m.dispose());
   }
 
   private disposeOverlayTextures() {
@@ -1488,7 +1564,9 @@ export class AcousticViewport3D {
     });
 
     const outlineAnchor = new THREE.Group();
-    const outlineGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(L, H, W));
+    const outlineBoxGeo = new THREE.BoxGeometry(L, H, W);
+    const outlineGeo = new THREE.EdgesGeometry(outlineBoxGeo);
+    outlineBoxGeo.dispose();
     const outline = new THREE.LineSegments(outlineGeo, new THREE.LineBasicMaterial({ color: accentColorObj, transparent: true, opacity: 0.18 }));
     outline.position.y = H / 2;
     outlineAnchor.add(outline);
@@ -1641,6 +1719,7 @@ export class AcousticViewport3D {
 
     this.buildArchitecturalOverlays(st);
     this.updateSmartCutaway(0, true);
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private buildAudienceSeating(room: RoomConfig, stageDepth: number, pillarCoords: Array<{ x: number; z: number; r: number }>) {
@@ -1738,15 +1817,6 @@ export class AcousticViewport3D {
       group.userData = { speakerId: sp.id, isGhost: st.ghostMode };
 
       const isSelected = !st.ghostMode && st.selectedSpeakerId === sp.id;
-      const bodyMat = new THREE.MeshStandardMaterial({
-        color: st.ghostMode ? accentHex : 0x16191d,
-        emissive: st.ghostMode || isSelected ? accentHex : 0x000000,
-        emissiveIntensity: st.ghostMode ? 0.35 : isSelected ? 0.28 : 0,
-        transparent: st.ghostMode,
-        opacity: st.ghostMode ? 0.55 : 1.0,
-        roughness: 0.42,
-        metalness: 0.35
-      });
       const grilleMat = new THREE.MeshStandardMaterial({
         map: this.getPerforatedGrilleTexture(),
         color: st.ghostMode ? accentHex : 0x2c3238,
@@ -1762,7 +1832,16 @@ export class AcousticViewport3D {
         transparent: st.ghostMode,
         opacity: st.ghostMode ? 0.5 : 1.0
       });
-      const ledMat = new THREE.MeshBasicMaterial({ color: accentHex });
+      const createBodyMat = () =>
+        new THREE.MeshStandardMaterial({
+          color: st.ghostMode ? accentHex : 0x16191d,
+          emissive: st.ghostMode || isSelected ? accentHex : 0x000000,
+          emissiveIntensity: st.ghostMode ? 0.35 : isSelected ? 0.28 : 0,
+          transparent: st.ghostMode,
+          opacity: st.ghostMode ? 0.55 : 1.0,
+          roughness: 0.42,
+          metalness: 0.35
+        });
 
       const orientGroup = new THREE.Group();
       orientGroup.rotation.order = 'YXZ';
@@ -1793,11 +1872,11 @@ export class AcousticViewport3D {
         coax.position.x = 0.05;
         orientGroup.add(coax);
 
-        const led = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), ledMat);
+        const led = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 8), new THREE.MeshBasicMaterial({ color: accentHex }));
         led.position.set(0.048, 0.19, 0);
         orientGroup.add(led);
       } else if (model.type === 'column') {
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.08, 0.16), bodyMat);
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.08, 0.16), createBodyMat());
         body.castShadow = !st.ghostMode;
         orientGroup.add(body);
         registerPickable(body);
@@ -1819,7 +1898,7 @@ export class AcousticViewport3D {
         orientGroup.add(bracket);
       } else {
         const scale = model.rmsWatts >= 300 ? 1.0 : 0.78;
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.36 * scale, 0.56 * scale, 0.36 * scale), bodyMat);
+        const body = new THREE.Mesh(new THREE.BoxGeometry(0.36 * scale, 0.56 * scale, 0.36 * scale), createBodyMat());
         body.castShadow = !st.ghostMode;
         orientGroup.add(body);
         registerPickable(body);
@@ -1837,7 +1916,7 @@ export class AcousticViewport3D {
         yokeBot.position.set(-0.04 * scale, -0.31 * scale, 0);
         orientGroup.add(yokeTop, yokeBack, yokeBot);
 
-        const led = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), ledMat);
+        const led = new THREE.Mesh(new THREE.SphereGeometry(0.017, 8, 8), new THREE.MeshBasicMaterial({ color: accentHex }));
         led.position.set(0.20 * scale, -0.22 * scale, 0.12 * scale);
         orientGroup.add(led);
       }
@@ -1887,6 +1966,7 @@ export class AcousticViewport3D {
       group.add(orientGroup);
       this.speakerGroup.add(group);
     });
+    this.renderer.shadowMap.needsUpdate = true;
   }
 
   private cubicHermite(p0: number, p1: number, p2: number, p3: number, t: number): number {
@@ -2186,13 +2266,14 @@ export class AcousticViewport3D {
     }
   }
 
-  private updateSmartCutaway(dtSec = 0.016, instant = false) {
-    if (this.wallCutawayList.length === 0 || !this.currentState) return;
+  private updateSmartCutaway(dtSec = 0.016, instant = false): boolean {
+    if (this.wallCutawayList.length === 0 || !this.currentState) return false;
     const { H, He } = this.currentState.room;
-    const center = new THREE.Vector3(0, H * 0.45, 0);
-    const camOffset = this.camera.position.clone().sub(center);
+    // Reused temp vectors: zero per-frame allocation on the render hot path
+    const camOffset = this.tmpCutawayOffset.copy(this.camera.position);
+    camOffset.y -= H * 0.45;
     const camDist = Math.max(0.001, camOffset.length());
-    const camDir = camOffset.clone().divideScalar(camDist);
+    const camDir = this.tmpCutawayDir.copy(camOffset).divideScalar(camDist);
 
     // Live camera polar/azimuth alignment so manual mouse orbiting smoothly morphs walls & overlays too!
     const polarRad = Math.acos(Math.max(-1, Math.min(1, camDir.y))); // 0 = straight overhead, pi/2 = horizontal
@@ -2228,6 +2309,7 @@ export class AcousticViewport3D {
 
     const targetWallHeight = THREE.MathUtils.lerp(1.0, planCutScale, this.planBlend);
 
+    let shadowDirty = instant;
     this.wallCutawayList.forEach((item) => {
       let targetVis: number;
       if (item.isCeiling) {
@@ -2242,11 +2324,17 @@ export class AcousticViewport3D {
         targetVis = showWall ? 1 : 0;
       }
 
+      if (Math.abs(item.visibility - targetVis) > 0.002 || Math.abs(item.heightScale - targetWallHeight) > 0.002) {
+        shadowDirty = true;
+      }
       item.visibility = instant ? targetVis : THREE.MathUtils.lerp(item.visibility, targetVis, wallAlpha);
       item.heightScale = instant ? targetWallHeight : THREE.MathUtils.lerp(item.heightScale, targetWallHeight, blendAlpha);
     });
+    // Wall morphs change shadow casters; refresh the (otherwise static) shadow map only while morphing
+    if (shadowDirty) this.renderer.shadowMap.needsUpdate = true;
 
     this.applyCutawayVisuals();
+    return shadowDirty && !instant;
   }
 
   private updateMouseNDC(e: PointerEvent) {
@@ -2289,7 +2377,7 @@ export class AcousticViewport3D {
     });
     const skyDome = new THREE.Mesh(skyGeo, skyMat);
     skyDome.renderOrder = -2;
-    this.scene.add(skyDome);
+    this.backdropGroup.add(skyDome);
 
     // 2. Radial-fading infinite architectural ground grid (2m minor + 10m major + soft concentric rings)
     const gridGeo = new THREE.PlaneGeometry(180, 180);
@@ -2336,7 +2424,8 @@ export class AcousticViewport3D {
     gridPlane.rotation.x = -Math.PI / 2;
     gridPlane.position.y = -0.04;
     gridPlane.renderOrder = -1;
-    this.scene.add(gridPlane);
+    this.backdropGroup.add(gridPlane);
+    this.scene.add(this.backdropGroup);
   }
 
   private initHoverProbeMesh() {
@@ -2962,7 +3051,7 @@ export class AcousticViewport3D {
     if (this.rayAnimGroup.visible && this.rayEntries.length > 0) {
       let dIdx = 0;
       let rIdx = 0;
-      const tmpPt = new THREE.Vector3();
+      const tmpPt = this.tmpRayPoint;
       const travelBase = this.impulseActive ? impulseRadius : this.animTime * 6.86;
 
       for (let i = 0; i < this.rayEntries.length; i++) {
@@ -2980,7 +3069,7 @@ export class AcousticViewport3D {
 
           const visible = this.samplePointAlongRay(entry, distAlong, tmpPt);
           const scale = visible ? (this.impulseActive ? 1.45 : entry.isReflection ? 0.85 : 1.05) : 0.0001;
-          this.photonDummy.position.copy(visible ? tmpPt : new THREE.Vector3(0, -100, 0));
+          this.photonDummy.position.copy(visible ? tmpPt : this.tmpPhotonHidden);
           this.photonDummy.scale.setScalar(scale);
           this.photonDummy.updateMatrix();
 
@@ -3043,12 +3132,24 @@ export class AcousticViewport3D {
   };
 
   private onPointerMove = (e: PointerEvent) => {
+    // Defer expensive raycast + acoustic sampling to the next animation frame (one per frame max)
+    this.pendingPointerX = e.clientX;
+    this.pendingPointerY = e.clientY;
+    this.pointerDirty = true;
+    this.needsRender = true;
+  };
+
+  private processPointerMove() {
     if (!this.currentState) return;
-    this.updateMouseNDC(e);
+    const clientX = this.pendingPointerX;
+    const clientY = this.pendingPointerY;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    this.mouseNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this.mouseNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this.raycaster.setFromCamera(this.mouseNDC, this.camera);
 
     if (this.isDraggingSpeaker && this.currentState.selectedSpeakerId) {
-      const hitPt = new THREE.Vector3();
+      const hitPt = this.tmpDragHit;
       if (this.raycaster.ray.intersectPlane(this.dragPlane, hitPt)) {
         const halfL = this.currentState.room.L / 2 - 0.3;
         const halfW = this.currentState.room.W / 2 - 0.3;
@@ -3076,38 +3177,53 @@ export class AcousticViewport3D {
         this.hoverProbeObj.visible = true;
         this.hoverProbeObj.position.set(pt.x, hoverY, pt.z);
       }
-      const pillars = getPillarCoords(this.currentState.room);
-      const sample = computePointAcousticSample(
-        pt.x,
-        hoverY,
-        pt.z,
-        this.currentState.speakers,
-        this.currentState.catalog,
-        this.currentState.freq,
-        pillars,
-        this.currentState.room,
-        this.currentState.materials,
-        Boolean(this.currentState.usePrecisionISM),
-        Boolean(this.currentState.coherentPhase)
-      );
-      this.callbacks.onHoverSPL?.({
-        spl: sample.totalSPL,
-        sti: sample.sti,
-        drRatioDb: sample.drRatioDb,
-        x: pt.x,
-        z: pt.z,
-        clientX: e.clientX,
-        clientY: e.clientY
-      });
+      // Skip re-sampling while hovering the same 5cm acoustic cell
+      const cellX = Math.round(pt.x * 20);
+      const cellZ = Math.round(pt.z * 20);
+      if (cellX !== this.lastHoverCellX || cellZ !== this.lastHoverCellZ) {
+        this.lastHoverCellX = cellX;
+        this.lastHoverCellZ = cellZ;
+        const pillars = getPillarCoords(this.currentState.room);
+        const sample = computePointAcousticSample(
+          pt.x,
+          hoverY,
+          pt.z,
+          this.currentState.speakers,
+          this.currentState.catalog,
+          this.currentState.freq,
+          pillars,
+          this.currentState.room,
+          this.currentState.materials,
+          Boolean(this.currentState.usePrecisionISM),
+          Boolean(this.currentState.coherentPhase)
+        );
+        this.lastHoverSample = sample;
+      }
+      const sample = this.lastHoverSample;
+      if (sample) {
+        this.callbacks.onHoverSPL?.({
+          spl: sample.totalSPL,
+          sti: sample.sti,
+          drRatioDb: sample.drRatioDb,
+          x: pt.x,
+          z: pt.z,
+          clientX,
+          clientY
+        });
+      }
     } else {
+      this.lastHoverCellX = Number.NaN;
+      this.lastHoverCellZ = Number.NaN;
       if (this.hoverProbeObj) this.hoverProbeObj.visible = false;
       this.callbacks.onHoverSPL?.(null);
     }
-  };
+  }
 
   private onPointerLeave = () => {
     this.renderer.domElement.style.cursor = '';
+    this.pointerDirty = false;
     if (this.hoverProbeObj) this.hoverProbeObj.visible = false;
+    this.needsRender = true;
     this.callbacks.onHoverSPL?.(null);
   };
 
@@ -3148,42 +3264,129 @@ export class AcousticViewport3D {
     }
   };
 
-  private animate = () => {
+  private onControlsChange = () => {
+    this.activeInteractionUntilMs = performance.now() + 350;
+    this.needsRender = true;
+    this.diagDirty = true;
+  };
+
+  private onVisibilityChange = () => {
     if (this.disposed) return;
+    this.isTabHidden = document.hidden;
+    if (this.isTabHidden) {
+      cancelAnimationFrame(this.animFrameId);
+      this.animFrameId = 0;
+    } else {
+      this.lastFrameMs = 0;
+      this.needsRender = true;
+      this.diagDirty = true;
+      if (!this.animFrameId) {
+        this.animate();
+      }
+    }
+  };
+
+  private animate = () => {
+    if (this.disposed || this.isTabHidden) {
+      this.animFrameId = 0;
+      return;
+    }
     this.animFrameId = requestAnimationFrame(this.animate);
+    if (this.isContextLost) return;
+
     const nowMs = performance.now();
+    const waveOn = Boolean(this.currentState?.waveAnimEnabled ?? true);
+    const hasPulseProbe = Boolean(this.hoverProbeObj?.visible || this.pinnedProbeRings.length > 0);
+    const isInteracting =
+      nowMs < this.activeInteractionUntilMs ||
+      Boolean(this.cameraTransition) ||
+      this.impulseActive ||
+      this.isDraggingSpeaker ||
+      this.pointerDirty ||
+      this.controls.autoRotate;
+
+    // Passive ambient animations run at 30 FPS to halve GPU/compositor memory pressure;
+    // any camera orbit, transition, pointer move, or impulse burst runs immediately at 60 FPS.
+    if (!isInteracting && !this.needsRender) {
+      if (!waveOn && !hasPulseProbe) return;
+      if (nowMs - this.lastRenderMs < 31) return;
+    }
+
     const dtSec = this.lastFrameMs > 0 ? Math.min(0.05, (nowMs - this.lastFrameMs) / 1000) : 0.016;
     this.lastFrameMs = nowMs;
+    this.lastRenderMs = nowMs;
+    this.needsRender = false;
 
     if (this.cameraTransition) {
       this.stepCameraTransition(nowMs);
     } else {
       this.controls.update();
     }
-    this.updateSmartCutaway(dtSec);
+    if (this.pointerDirty) {
+      this.pointerDirty = false;
+      this.processPointerMove();
+    }
+    const cutawayActive = this.updateSmartCutaway(dtSec);
+    if (cutawayActive) this.needsRender = true;
     this.updateDynamicAcoustics(dtSec);
     this.renderer.render(this.scene, this.camera);
 
     if (this.currentState && this.currentState.diagnostics.length > 0 && this.callbacks.onDiagnosticProjections) {
-      const w = this.container.clientWidth;
-      const h = this.container.clientHeight;
-      const coords = this.currentState.diagnostics.map((d) => {
-        const v = new THREE.Vector3(d.x, d.y, d.z).project(this.camera);
-        return {
-          id: d.id,
-          x: (v.x * 0.5 + 0.5) * w,
-          y: (-v.y * 0.5 + 0.5) * h - 18,
-          visible: v.z <= 1
-        };
-      });
-      this.callbacks.onDiagnosticProjections(coords);
+      const m = this.camera.matrixWorldInverse.elements;
+      const camSig = `${m[0].toFixed(3)},${m[5].toFixed(3)},${m[10].toFixed(3)},${m[12].toFixed(2)},${m[13].toFixed(2)},${m[14].toFixed(2)},${this.camera.fov.toFixed(1)},${this.viewportWidth}x${this.viewportHeight}`;
+      if (this.diagDirty || camSig !== this.lastCameraDiagSig) {
+        this.diagDirty = false;
+        this.lastCameraDiagSig = camSig;
+        const w = this.viewportWidth;
+        const h = this.viewportHeight;
+        const diags = this.currentState.diagnostics;
+        const coords = this.diagCoordsScratch;
+        while (coords.length < diags.length) coords.push({ id: '', x: 0, y: 0, visible: false });
+        coords.length = diags.length;
+        const v = this.tmpProjVec;
+        for (let i = 0; i < diags.length; i++) {
+          const d = diags[i];
+          v.set(d.x, d.y, d.z).project(this.camera);
+          const c = coords[i];
+          c.id = d.id;
+          c.x = (v.x * 0.5 + 0.5) * w;
+          c.y = (-v.y * 0.5 + 0.5) * h - 18;
+          c.visible = v.z <= 1;
+        }
+        this.callbacks.onDiagnosticProjections(coords);
+      }
     }
+  };
+
+  private onContextLost = (e: Event) => {
+    // Prevent the default "lose context permanently" behavior so the browser can restore it
+    e.preventDefault();
+    this.isContextLost = true;
+  };
+
+  private onContextRestored = () => {
+    this.isContextLost = false;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.heatmapTexture.needsUpdate = true;
+    this.needsRender = true;
+    this.diagDirty = true;
+    // Force a full visual rebuild so all GPU resources are re-uploaded
+    this.lastRoomKey = '';
+    this.lastSpeakerKey = '';
+    this.lastHeatmapKey = '';
+    this.lastRayKey = '';
+    this.lastProbeReadoutKey = '';
+    if (this.currentState) this.sync(this.currentState);
   };
 
   public dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.animFrameId);
+    this.animFrameId = 0;
     this.resizeObserver.disconnect();
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
     if (this.interactive) {
       this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown);
       this.renderer.domElement.removeEventListener('pointermove', this.onPointerMove);
@@ -3191,6 +3394,8 @@ export class AcousticViewport3D {
       window.removeEventListener('pointerup', this.onPointerUp);
     }
     this.controls.removeEventListener('start', this.onControlsStart);
+    this.controls.removeEventListener('change', this.onControlsChange);
+    this.disposeGroupChildren(this.backdropGroup);
     this.disposeGroupChildren(this.roomGroup);
     this.disposeGroupChildren(this.speakerGroup);
     this.disposeGroupChildren(this.heatmapFrameGroup);
@@ -3204,10 +3409,17 @@ export class AcousticViewport3D {
       t.map.dispose();
       t.bumpMap.dispose();
     });
+    this.textureCache = {};
     this.grilleTex?.dispose();
     this.screenTex?.dispose();
     this.heatmapTexture.dispose();
+    this.heatmapMesh.geometry.dispose();
+    this.heatmapMesh.material.dispose();
+    this.envRenderTarget?.dispose();
+    this.envRenderTarget = null;
+    this.keyLight.shadow.map?.dispose();
     this.controls.dispose();
+    this.renderer.renderLists.dispose();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);

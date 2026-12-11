@@ -26,7 +26,7 @@ export function VenueIllustration({ sceneType, active, accent, compact = false }
           : undefined
       }
       className={`w-full rounded-xl border overflow-hidden flex items-center justify-center transition ${
-        compact ? 'h-[58px] mb-2' : 'h-[86px] mb-3'
+        compact ? 'h-[40px] mb-1.5' : 'h-[86px] mb-3'
       } ${active ? '' : 'bg-[#0B0E13]/90 border-white/8'}`}
     >
       <svg viewBox="0 0 180 84" className="w-full h-full" fill="none" aria-hidden="true">
@@ -148,7 +148,72 @@ export function VenueIllustration({ sceneType, active, accent, compact = false }
           </g>
         )}
 
-        {sceneType === 'auditorium' && (
+        {sceneType === 'classroom' && (
+          <g>
+            {/* Classroom frame */}
+            <rect x="22" y="10" width="136" height="64" rx="6" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Blackboard / Teaching Screen + Teacher Desk */}
+            <rect x="52" y="10" width="76" height="4.5" rx="1.5" fill={strokeMain} />
+            <rect x="74" y="18" width="32" height="7" rx="2" fill={fillStrong} stroke={strokeMain} strokeWidth="1.1" />
+            {/* Wall-mounted Left/Right Classroom Speech Speakers + Throw Arcs */}
+            <rect x="28" y="15" width="5.5" height="8" rx="1.2" fill={strokeMain} />
+            <rect x="146.5" y="15" width="5.5" height="8" rx="1.2" fill={strokeMain} />
+            <path d="M35 23 Q60 34 86 32" stroke={strokeMain} strokeWidth="1.1" strokeOpacity="0.75" strokeDasharray="3 2" />
+            <path d="M145 23 Q120 34 94 32" stroke={strokeMain} strokeWidth="1.1" strokeOpacity="0.75" strokeDasharray="3 2" />
+            {/* 3 Columns x 3 Rows of Student Desks */}
+            {[34, 48, 62].map((y) => (
+              <g key={y}>
+                {[36, 77, 118].map((x) => (
+                  <rect
+                    key={`${x}-${y}`}
+                    x={x}
+                    y={y}
+                    width="26"
+                    height="7"
+                    rx="1.8"
+                    fill={fillStrong}
+                    stroke={strokeSoft}
+                    strokeWidth="0.9"
+                  />
+                ))}
+              </g>
+            ))}
+          </g>
+        )}
+
+        {sceneType === 'cinema' && (
+          <g>
+            {/* Dark acoustic room side-section */}
+            <line x1="18" y1="72" x2="162" y2="72" stroke={strokeSoft} strokeWidth="1.2" />
+            {/* Wide Cinema Screen at Front */}
+            <rect x="22" y="14" width="5" height="48" rx="1.5" fill={strokeMain} />
+            <line x1="27" y1="16" x2="36" y2="16" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.5" />
+            <line x1="27" y1="60" x2="36" y2="60" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.5" />
+            {/* Screen-Channel Acoustic Throw Beams */}
+            <polygon points="28,22 156,18 156,42 28,38" fill={fillSoft} />
+            <line x1="28" y1="26" x2="152" y2="23" stroke={strokeMain} strokeWidth="1.2" strokeOpacity="0.9" />
+            <line x1="28" y1="33" x2="146" y2="39" stroke={strokeMain} strokeWidth="1" strokeOpacity="0.55" strokeDasharray="3 2" />
+            {/* Steep 12° Stadium Cinema Seating Tiers */}
+            <path
+              d="M52 72 L52 63 L70 63 L70 53 L88 53 L88 43 L106 43 L106 33 L124 33 L124 23 L156 23 L156 72 Z"
+              fill={fillStrong}
+              stroke={strokeMain}
+              strokeWidth="1.2"
+            />
+            {/* Seat headrests on each tier */}
+            {[
+              [61, 60],
+              [79, 50],
+              [97, 40],
+              [115, 30],
+              [136, 20]
+            ].map(([sx, sy]) => (
+              <rect key={`${sx}-${sy}`} x={sx} y={sy} width="4" height="3.5" rx="1" fill={strokeMain} fillOpacity="0.85" />
+            ))}
+          </g>
+        )}
+
+        {(sceneType === 'auditorium' || sceneType === 'theater') && (
           <g>
             {/* Side-section / Sloped Tiered Amphitheater View */}
             <line x1="18" y1="70" x2="162" y2="70" stroke={strokeSoft} strokeWidth="1.2" />

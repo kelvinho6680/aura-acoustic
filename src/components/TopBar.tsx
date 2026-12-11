@@ -154,7 +154,8 @@ export function TopBar({
           className="h-8 px-2.5 sm:h-9 sm:px-3.5 rounded-full bg-white hover:bg-[#E5E7EB] text-black text-xs sm:text-[13px] font-semibold transition flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Share2 className="w-3.5 h-3.5 shrink-0" />
-          <span>分享给客户</span>
+          <span className="sm:hidden">分享</span>
+          <span className="hidden sm:inline">分享给客户</span>
         </button>
       </div>
     </header>

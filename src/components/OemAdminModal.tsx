@@ -227,35 +227,64 @@ export function OemAdminModal({
         <div className="p-5 sm:p-6 overflow-y-auto flex-1 space-y-6">
           {tab === 'brand' && (
             <>
-              {/* 1-Click OEM Brand Presets */}
-              <div>
-                <div className="text-[13px] font-medium text-[#D1D5DB] mb-3">
-                  一键切换 OEM 品牌预设（同步标识、主 CTA 高亮色与专属产品库）
+              {/* 1-Click Mainstream Pro-Audio Brands & OEM Presets */}
+              <div className="space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[13px] font-medium text-[#D1D5DB]">
+                    主流专业音响品牌产品库（一键切换型号、典型声学规格与参考报价）
+                  </div>
+                  <span className="text-[11px] text-[#9CA3AF]">
+                    基于公开手册典型参数 · 可在「自有音箱库」导入 CLF / CSV 实测极坐标
+                  </span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                   {OEM_BRAND_PRESETS.map((preset) => {
                     const active = brand.id === preset.brand.id;
                     return (
                       <button
                         key={preset.brand.id}
+                        type="button"
                         onClick={() => onApplyPreset(preset.brand.id)}
-                        className={`text-left p-4 rounded-2xl border transition ${
+                        style={
                           active
-                            ? 'bg-white/10 border-white/45'
-                            : 'bg-white/[0.03] border-white/10 hover:border-white/25'
+                            ? {
+                                backgroundColor: `${accent}16`,
+                                borderColor: `${accent}85`
+                              }
+                            : undefined
+                        }
+                        className={`text-left p-3.5 rounded-2xl border transition cursor-pointer ${
+                          active
+                            ? 'shadow-sm'
+                            : 'bg-white/[0.03] border-white/10 hover:border-white/25 hover:bg-white/[0.05]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5">
-                            <BrandMark brand={preset.brand} size={34} />
-                            <div>
-                              <div className="text-[15px] font-bold text-white">{preset.brand.brandName}</div>
-                              <div className="text-xs text-[#9CA3AF] mt-0.5">{preset.brand.brandSub}</div>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <BrandMark brand={preset.brand} size={30} />
+                            <div className="min-w-0">
+                              <div className="text-sm font-bold text-white truncate">{preset.brand.brandName}</div>
+                              <div className="text-[11px] text-[#9CA3AF] truncate">{preset.brand.brandSub}</div>
                             </div>
                           </div>
-                          {active && <Check className="w-4 h-4 text-white shrink-0" />}
+                          {active ? (
+                            <Check style={{ color: accent }} className="w-4 h-4 shrink-0" />
+                          ) : (
+                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9CA3AF] shrink-0">
+                              {preset.tierTag}
+                            </span>
+                          )}
                         </div>
-                        <p className="text-xs text-[#9CA3AF] mt-2.5 line-clamp-2 leading-relaxed">{preset.brand.slogan}</p>
+                        <div className="mt-2.5 flex flex-wrap gap-1">
+                          {preset.catalog.slice(0, 3).map((m) => (
+                            <span
+                              key={m.sku}
+                              className="font-mono-num text-[10px] px-1.5 py-0.5 rounded bg-black/45 border border-white/8 text-[#D1D5DB] truncate max-w-[115px]"
+                            >
+                              {m.sku}
+                            </span>
+                          ))}
+                        </div>
                       </button>
                     );
                   })}

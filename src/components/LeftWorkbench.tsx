@@ -1,6 +1,6 @@
 import { ChevronLeft, Crosshair, Home, Layers, Plus, Settings2, Speaker } from 'lucide-react';
 import { useState } from 'react';
-import { MATERIAL_CATALOG, ROOM_TEMPLATES } from '../data/catalog';
+import { MATERIAL_CATALOG, OEM_BRAND_PRESETS, ROOM_TEMPLATES } from '../data/catalog';
 import { DEFAULT_AMBIENT_NOISE_DB } from '../engine/acoustics';
 import { formatCurrency } from '../engine/bomEngine';
 import { hasUsableMeasuredPolar } from '../engine/polarParser';
@@ -33,6 +33,7 @@ interface LeftWorkbenchProps {
   onHeatOpacityChange: (opacity: number) => void;
   onToggleContourGrid: (checked: boolean) => void;
   onClearSpeakers: () => void;
+  onApplyBrandPreset: (presetId: string) => void;
   onOpenOemCatalog: () => void;
 }
 
@@ -60,6 +61,7 @@ export function LeftWorkbench({
   onHeatOpacityChange,
   onToggleContourGrid,
   onClearSpeakers,
+  onApplyBrandPreset,
   onOpenOemCatalog
 }: LeftWorkbenchProps) {
   const [activeTab, setActiveTab] = useState<LeftTab>('room');
@@ -95,7 +97,7 @@ export function LeftWorkbench({
   ];
 
   return (
-    <aside className="no-print fixed top-[64px] sm:top-[68px] left-2 sm:left-3 bottom-[104px] lg:bottom-[152px] z-30 flex items-start gap-2 sm:gap-2.5 pointer-events-none">
+    <aside className={`no-print fixed top-[64px] sm:top-[68px] left-2 sm:left-3 bottom-[84px] lg:bottom-[108px] ${drawerOpen ? 'z-40 lg:z-30' : 'z-30'} flex items-start gap-2 sm:gap-2.5 pointer-events-none`}>
       {/* Narrow Icon Rail with Clear Brand Accent Active State */}
       <div className="w-[48px] sm:w-[60px] glass-panel rounded-2xl py-1.5 sm:py-2 flex flex-col items-center gap-1 sm:gap-1.5 pointer-events-auto shrink-0">
         {railItems.map((item) => {
@@ -129,30 +131,38 @@ export function LeftWorkbench({
 
       {/* Collapsible Secondary Drawer */}
       {drawerOpen && (
-        <div className="w-[min(304px,calc(100vw-68px))] max-h-full glass-panel rounded-2xl pointer-events-auto flex flex-col overflow-hidden shadow-2xl">
-          <div className="px-4 py-3 border-b border-white/10 flex items-center justify-between shrink-0">
-            <span className="font-semibold text-sm text-white tracking-wide">{TAB_TITLES[activeTab]}</span>
+        <div className="w-[min(304px,calc(100vw-68px))] max-h-full glass-panel bg-[#0B0E12]/95 lg:bg-transparent rounded-2xl pointer-events-auto flex flex-col overflow-hidden shadow-2xl">
+          <div className="px-3.5 py-2.5 border-b border-white/10 flex items-center justify-between shrink-0">
+            <span className="font-semibold text-[13px] text-white tracking-wide">{TAB_TITLES[activeTab]}</span>
             <button
+              type="button"
               onClick={() => setDrawerOpen(false)}
-              className="text-[#9CA3AF] hover:text-white p-1 rounded-lg hover:bg-white/10 transition"
+              className="text-[#9CA3AF] hover:text-white p-1 rounded-lg hover:bg-white/10 transition cursor-pointer"
               title="收起面板"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
           </div>
 
-          <div className="p-4 overflow-y-auto space-y-5 flex-1 min-h-0">
-            {/* TAB 1: ROOM */}
+          <div className="p-3 overflow-y-auto flex-1 min-h-0">
+            {/* TAB 1: ROOM (Zero-Scroll Compact Architectural Layout) */}
             {activeTab === 'room' && (
-              <div className="space-y-4">
+              <div className="space-y-3">
+                {/* 6 Compact Industry Venue Templates */}
                 <div>
-                  <div className="text-xs font-medium text-[#9CA3AF] mb-2">快速行业场地模板</div>
-                  <div className="grid grid-cols-2 gap-2">
-                    {ROOM_TEMPLATES.slice(0, 4).map((tpl) => {
+                  <div className="flex items-center justify-between text-[11px] mb-1.5">
+                    <span className="font-medium text-[#9CA3AF]">快速行业场地模板</span>
+                    <span className="font-mono-num text-[10px] text-[#6B7280]">
+                      {room.L.toFixed(0)}×{room.W.toFixed(0)}×{room.H.toFixed(1)}m
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {ROOM_TEMPLATES.map((tpl) => {
                       const active = room.sceneType === tpl.id;
                       return (
                         <button
                           key={tpl.id}
+                          type="button"
                           onClick={() => handlePickTemplate(tpl.id)}
                           style={
                             active
@@ -162,19 +172,28 @@ export function LeftWorkbench({
                                 }
                               : undefined
                           }
-                          className={`text-left p-2 rounded-xl border transition cursor-pointer ${
+                          className={`text-left p-1.5 rounded-xl border transition cursor-pointer ${
                             active
-                              ? 'text-white shadow-[0_0_14px_rgba(0,229,153,0.08)]'
+                              ? 'text-white shadow-[0_0_12px_rgba(0,229,153,0.08)]'
                               : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.08] hover:border-white/25'
                           }`}
                         >
                           <VenueIllustration sceneType={tpl.id} active={active} accent={accent} compact />
-                          <div className="text-[12px] font-semibold text-white truncate px-0.5">{tpl.name}</div>
+                          <div className="text-[11px] font-semibold text-white truncate px-0.5 leading-tight">
+                            {tpl.name}
+                          </div>
                           <div
                             style={active ? { color: accent } : undefined}
-                            className={`font-mono-num text-[10px] mt-0.5 px-0.5 ${active ? 'font-medium' : 'text-[#9CA3AF]'}`}
+                            className={`font-mono-num text-[10px] mt-0.5 px-0.5 flex items-center justify-between gap-1 leading-none ${
+                              active ? 'font-medium' : 'text-[#9CA3AF]'
+                            }`}
                           >
-                            {tpl.L}×{tpl.W}×{tpl.H}m
+                            <span>
+                              {tpl.L}×{tpl.W}×{tpl.H}m
+                            </span>
+                            {(tpl.seatingRakeDeg ?? 0) > 0 && (
+                              <span className="text-[9px] opacity-85">{tpl.seatingRakeDeg}°坡</span>
+                            )}
                           </div>
                         </button>
                       );
@@ -182,11 +201,12 @@ export function LeftWorkbench({
                   </div>
                 </div>
 
-                <div className="space-y-3.5 pt-2 border-t border-white/10">
+                {/* Compact 2-Column Geometry & Acoustic Parameters Grid (All 6 sliders visible with ZERO scrolling) */}
+                <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2.5 border-t border-white/10">
                   <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#9CA3AF]">房间长度 (L)</span>
-                      <span className="font-mono-num font-medium text-white">{room.L.toFixed(1)} m</span>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-[#9CA3AF]">长度 L</span>
+                      <span className="font-mono-num font-semibold text-white">{room.L.toFixed(1)}m</span>
                     </div>
                     <input
                       type="range"
@@ -198,10 +218,11 @@ export function LeftWorkbench({
                       className="aura-slider"
                     />
                   </div>
+
                   <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#9CA3AF]">房间宽度 (W)</span>
-                      <span className="font-mono-num font-medium text-white">{room.W.toFixed(1)} m</span>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-[#9CA3AF]">宽度 W</span>
+                      <span className="font-mono-num font-semibold text-white">{room.W.toFixed(1)}m</span>
                     </div>
                     <input
                       type="range"
@@ -213,10 +234,11 @@ export function LeftWorkbench({
                       className="aura-slider"
                     />
                   </div>
+
                   <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#9CA3AF]">房间净高 (H)</span>
-                      <span className="font-mono-num font-medium text-white">{room.H.toFixed(1)} m</span>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-[#9CA3AF]">净高 H</span>
+                      <span className="font-mono-num font-semibold text-white">{room.H.toFixed(1)}m</span>
                     </div>
                     <input
                       type="range"
@@ -228,10 +250,11 @@ export function LeftWorkbench({
                       className="aura-slider"
                     />
                   </div>
+
                   <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#9CA3AF]">听音耳高 (He)</span>
-                      <span className="font-mono-num font-medium text-white">{room.He.toFixed(2)} m</span>
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-[#9CA3AF]">耳高 He</span>
+                      <span className="font-mono-num font-semibold text-white">{room.He.toFixed(2)}m</span>
                     </div>
                     <input
                       type="range"
@@ -243,10 +266,11 @@ export function LeftWorkbench({
                       className="aura-slider"
                     />
                   </div>
-                  <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#9CA3AF]">阶梯听众席坡度</span>
-                      <span className="font-mono-num font-medium text-white">
+
+                  <div title="0° 平地 · 6° 报告厅 · 10° 阶梯 · 15° 剧场">
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-[#9CA3AF]">听众坡度</span>
+                      <span className="font-mono-num font-semibold text-white">
                         {(room.seatingRakeDeg ?? 0).toFixed(0)}°
                       </span>
                     </div>
@@ -259,18 +283,13 @@ export function LeftWorkbench({
                       onChange={(e) => onRoomChange({ seatingRakeDeg: parseFloat(e.target.value) })}
                       className="aura-slider"
                     />
-                    <div className="flex justify-between text-[11px] text-[#6B7280] mt-1">
-                      <span>0° 平地</span>
-                      <span>6° 报告厅</span>
-                      <span>10° 阶梯</span>
-                      <span>15° 剧场</span>
-                    </div>
                   </div>
-                  <div>
-                    <div className="flex justify-between text-xs mb-1.5">
-                      <span className="text-[#9CA3AF]">环境本底噪声</span>
-                      <span className="font-mono-num font-medium text-white">
-                        {room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB} dBA
+
+                  <div title="会议 35 · 报告厅 42 · 展厅 60 · 场馆 75+ dBA">
+                    <div className="flex justify-between text-[11px] mb-1">
+                      <span className="text-[#9CA3AF]">环境底噪</span>
+                      <span className="font-mono-num font-semibold text-white">
+                        {room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB}dBA
                       </span>
                     </div>
                     <input
@@ -282,31 +301,27 @@ export function LeftWorkbench({
                       onChange={(e) => onRoomChange({ ambientNoiseDb: parseInt(e.target.value, 10) })}
                       className="aura-slider"
                     />
-                    <div className="flex justify-between text-[11px] text-[#6B7280] mt-1">
-                      <span>会议 35</span>
-                      <span>报告厅 42</span>
-                      <span>展厅 60</span>
-                      <span>场馆 75+</span>
-                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-3 pt-3 border-t border-white/10">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs text-[#9CA3AF]">吊顶造型</span>
-                    <div className="flex bg-[#0D1014] p-0.5 rounded-full border border-white/12">
+                {/* Compact Structural Row: Ceiling Shape + Hall Pillars (100% visible, no longer hidden below fold!) */}
+                <div className="grid grid-cols-2 gap-2 pt-2.5 border-t border-white/10">
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[#9CA3AF]">吊顶造型</div>
+                    <div className="grid grid-cols-2 gap-0.5 bg-[#0B0E12] p-0.5 rounded-xl border border-white/10">
                       {(
                         [
                           { id: 'flat', label: '平顶' },
-                          { id: 'baffle', label: '分段折面' }
+                          { id: 'baffle', label: '折面' }
                         ] as Array<{ id: CeilingType; label: string }>
                       ).map((c) => (
                         <button
                           key={c.id}
+                          type="button"
                           onClick={() => onRoomChange({ ceilingType: c.id })}
-                          style={room.ceilingType === c.id ? { backgroundColor: accent, color: '#000' } : undefined}
-                          className={`px-3 py-1 rounded-full text-xs transition cursor-pointer ${
-                            room.ceilingType === c.id ? 'font-semibold' : 'text-[#9CA3AF] hover:text-white'
+                          style={room.ceilingType === c.id ? { backgroundColor: accent, color: '#05070A' } : undefined}
+                          className={`h-7 rounded-lg text-[11px] transition cursor-pointer whitespace-nowrap ${
+                            room.ceilingType === c.id ? 'font-semibold shadow-sm' : 'text-[#9CA3AF] hover:text-white'
                           }`}
                         >
                           {c.label}
@@ -315,19 +330,39 @@ export function LeftWorkbench({
                     </div>
                   </div>
 
-                  <label className="flex items-center justify-between cursor-pointer py-1">
-                    <div>
-                      <div className="text-xs text-white font-medium">大厅结构柱</div>
-                      <div className="text-[11px] text-[#6B7280] mt-0.5">真实计算柱后声影遮挡衰减</div>
+                  <div className="space-y-1">
+                    <div className="text-[11px] text-[#9CA3AF]">结构柱声影</div>
+                    <div className="grid grid-cols-2 gap-0.5 bg-[#0B0E12] p-0.5 rounded-xl border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => onRoomChange({ pillars: false })}
+                        style={
+                          !room.pillars
+                            ? { backgroundColor: `${accent}24`, borderColor: `${accent}70`, color: accent }
+                            : undefined
+                        }
+                        className={`h-7 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                          !room.pillars ? '' : 'border-transparent text-[#9CA3AF] hover:text-white'
+                        }`}
+                      >
+                        无柱
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRoomChange({ pillars: true })}
+                        style={
+                          room.pillars
+                            ? { backgroundColor: `${accent}24`, borderColor: `${accent}70`, color: accent }
+                            : undefined
+                        }
+                        className={`h-7 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                          room.pillars ? '' : 'border-transparent text-[#9CA3AF] hover:text-white'
+                        }`}
+                      >
+                        有柱
+                      </button>
                     </div>
-                    <input
-                      type="checkbox"
-                      checked={room.pillars}
-                      onChange={(e) => onRoomChange({ pillars: e.target.checked })}
-                      style={{ accentColor: accent }}
-                      className="w-4 h-4 rounded cursor-pointer"
-                    />
-                  </label>
+                  </div>
                 </div>
               </div>
             )}
@@ -376,53 +411,90 @@ export function LeftWorkbench({
               </div>
             )}
 
-            {/* TAB 3: BRAND SPEAKER LIBRARY */}
+            {/* TAB 3: BRAND SPEAKER LIBRARY (With 1-Click Mainstream Pro-Audio Brand Switcher) */}
             {activeTab === 'speaker' && (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-[#9CA3AF]">当前品牌：{brand.brandName}</span>
-                  <button
-                    onClick={onOpenOemCatalog}
-                    className="text-xs font-medium text-[#D1D5DB] hover:text-white flex items-center gap-1 transition"
-                  >
-                    <Settings2 className="w-3.5 h-3.5" />
-                    管理白标/产品库
-                  </button>
+              <div className="space-y-2.5">
+                {/* 1-Click Brand Catalog Presets */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#9CA3AF]">快速切换主流品牌库</span>
+                    <button
+                      type="button"
+                      onClick={onOpenOemCatalog}
+                      style={{ color: accent }}
+                      className="text-[11px] font-medium hover:brightness-125 flex items-center gap-1 transition cursor-pointer"
+                    >
+                      <Settings2 className="w-3 h-3" />
+                      自定义 / 极坐标
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 bg-[#0B0E12] p-1 rounded-xl border border-white/10">
+                    {OEM_BRAND_PRESETS.map((preset) => {
+                      const active = brand.id === preset.brand.id;
+                      return (
+                        <button
+                          key={preset.brand.id}
+                          type="button"
+                          onClick={() => onApplyBrandPreset(preset.brand.id)}
+                          title={`一键切换至 ${preset.brand.brandName}（${preset.brand.brandSub}）产品库`}
+                          style={
+                            active
+                              ? {
+                                  backgroundColor: `${accent}26`,
+                                  borderColor: `${accent}80`,
+                                  color: accent
+                                }
+                              : undefined
+                          }
+                          className={`h-7 px-1 rounded-lg border text-[10px] font-semibold truncate transition cursor-pointer ${
+                            active
+                              ? 'shadow-sm'
+                              : 'border-transparent text-[#9CA3AF] hover:text-white hover:bg-white/[0.05]'
+                          }`}
+                        >
+                          {preset.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
 
-                <div className="space-y-2.5">
+                {/* Speaker Models in Active Brand Catalog */}
+                <div className="space-y-1.5">
                   {catalog.map((m) => (
                     <div
                       key={m.id}
-                      className="p-3 rounded-xl bg-white/[0.03] border border-white/10 hover:border-white/25 transition"
+                      className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 hover:border-white/25 transition"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-1.5">
-                            <span className="text-[13px] font-semibold text-white truncate">{m.name}</span>
+                            <span className="text-xs font-semibold text-white truncate">{m.name}</span>
                             {hasUsableMeasuredPolar(m.polarData) && (
-                              <span className="shrink-0 text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-num">
-                                实测极坐标
+                              <span className="shrink-0 text-[9px] px-1.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono-num">
+                                实测
                               </span>
                             )}
                           </div>
-                          <div className="text-[11px] text-[#9CA3AF] mt-0.5 line-clamp-2">{m.desc}</div>
+                          <div className="text-[11px] text-[#9CA3AF] mt-0.5 truncate">{m.desc}</div>
                         </div>
                         <button
+                          type="button"
                           onClick={() => onAddSpeaker(m.id)}
                           style={{ backgroundColor: accent }}
-                          className="shrink-0 px-2.5 py-1 rounded-full hover:brightness-110 text-black text-xs font-semibold transition flex items-center gap-0.5 cursor-pointer"
+                          className="shrink-0 px-2 py-1 rounded-lg hover:brightness-110 text-black text-[11px] font-semibold transition flex items-center gap-0.5 cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
                           放置
                         </button>
                       </div>
-                      <div className="flex items-center justify-between mt-2.5 font-mono-num text-[11px] text-[#9CA3AF]">
+                      <div className="flex items-center justify-between mt-1.5 font-mono-num text-[10px] text-[#9CA3AF]">
                         <div className="flex items-center gap-1.5">
                           <span className="px-1.5 py-0.5 rounded bg-black/60 border border-white/12 text-[#D1D5DB]">
                             {m.covH}°×{m.covV}°
                           </span>
                           <span>{m.rmsWatts}W</span>
+                          <span>{m.maxSPL}dB</span>
                         </div>
                         <span className="text-white font-semibold">{formatCurrency(m.listPrice)}</span>
                       </div>

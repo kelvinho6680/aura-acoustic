@@ -1,4 +1,4 @@
-import type { AuxiliaryProduct, BrandConfig, MaterialOption, RoomConfig, SpeakerModel } from '../types/acoustic';
+import type { AuxiliaryProduct, BrandConfig, GbStandardId, MaterialOption, RoomConfig, SpeakerModel } from '../types/acoustic';
 
 export const DEFAULT_SPEAKER_CATALOG: SpeakerModel[] = [
   {
@@ -168,6 +168,7 @@ export interface RoomTemplate extends RoomConfig {
   name: string;
   subtitle: string;
   defaultTargetSPL: number;
+  defaultGbStandardId?: GbStandardId;
   defaultMaterials: { ceiling: string; wall: string; floor: string };
 }
 
@@ -176,49 +177,77 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
     id: 'hall',
     name: '政企报告厅',
     subtitle: '演讲汇报 · 领导发言 · 多功能扩声',
-    L: 18, W: 12, H: 4.5, He: 1.2, ceilingType: 'flat', pillars: false, sceneType: 'hall',
+    L: 18, W: 12, H: 4.5, He: 1.2, seatingRakeDeg: 4, ambientNoiseDb: 42,
+    ceilingType: 'flat', pillars: false, sceneType: 'hall',
     defaultTargetSPL: 86,
+    defaultGbStandardId: 'multi_1',
     defaultMaterials: { ceiling: 'mineral', wall: 'wood_perf', floor: 'carpet' }
   },
   {
     id: 'meeting',
     name: '高管会议室',
     subtitle: '视频会议 · 远程协作 · 语音高清晰',
-    L: 10, W: 7, H: 3.2, He: 1.2, ceilingType: 'flat', pillars: false, sceneType: 'meeting',
+    L: 10, W: 7, H: 3.2, He: 1.2, seatingRakeDeg: 0, ambientNoiseDb: 36,
+    ceilingType: 'flat', pillars: false, sceneType: 'meeting',
     defaultTargetSPL: 82,
+    defaultGbStandardId: 'meeting_1',
     defaultMaterials: { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' }
+  },
+  {
+    id: 'classroom',
+    name: '学校标准教室',
+    subtitle: '日常授课 · 控混响 · 高清晰度 STI',
+    L: 10, W: 7.5, H: 3.5, He: 1.2, seatingRakeDeg: 0, ambientNoiseDb: 48,
+    ceilingType: 'flat', pillars: false, sceneType: 'classroom',
+    defaultTargetSPL: 80,
+    defaultGbStandardId: 'meeting_2',
+    defaultMaterials: { ceiling: 'mineral', wall: 'gypsum', floor: 'wood' }
+  },
+  {
+    id: 'cinema',
+    name: '影院/放映厅',
+    subtitle: '12°大坡度 · 强吸声低混响 · 主扩声场',
+    L: 16, W: 10, H: 5.0, He: 1.2, seatingRakeDeg: 12, ambientNoiseDb: 32,
+    ceilingType: 'flat', pillars: false, sceneType: 'cinema',
+    defaultTargetSPL: 88,
+    defaultGbStandardId: 'show_1',
+    defaultMaterials: { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' }
+  },
+  {
+    id: 'theater',
+    name: '演艺剧院/礼堂',
+    subtitle: '10°阶梯看台 · 大纵深延时补声 · 高声压',
+    L: 26, W: 18, H: 7.5, He: 1.2, seatingRakeDeg: 10, ambientNoiseDb: 36,
+    ceilingType: 'baffle', pillars: false, sceneType: 'theater',
+    defaultTargetSPL: 92,
+    defaultGbStandardId: 'show_1',
+    defaultMaterials: { ceiling: 'wood_perf', wall: 'wood_perf', floor: 'carpet' }
   },
   {
     id: 'banquet',
     name: '酒店宴会厅',
     subtitle: '高声压演出 · 婚庆年会 · 柱体避障',
-    L: 22, W: 14, H: 5.5, He: 1.2, ceilingType: 'baffle', pillars: true, sceneType: 'banquet',
+    L: 22, W: 14, H: 5.5, He: 1.2, seatingRakeDeg: 0, ambientNoiseDb: 52,
+    ceilingType: 'baffle', pillars: true, sceneType: 'banquet',
     defaultTargetSPL: 90,
+    defaultGbStandardId: 'show_1',
     defaultMaterials: { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' }
-  },
-  {
-    id: 'retail',
-    name: '商业展厅/门店',
-    subtitle: '背景音乐 · 匀质覆盖 · 柱体声影',
-    L: 14, W: 10, H: 3.8, He: 1.5, ceilingType: 'flat', pillars: true, sceneType: 'retail',
-    defaultTargetSPL: 80,
-    defaultMaterials: { ceiling: 'gypsum', wall: 'glass', floor: 'marble' }
-  },
-  {
-    id: 'auditorium',
-    name: '学校礼堂/阶梯教室',
-    subtitle: '大纵深投射 · 后排清晰 · 防啸叫',
-    L: 24, W: 16, H: 6.5, He: 1.2, ceilingType: 'baffle', pillars: false, sceneType: 'auditorium',
-    defaultTargetSPL: 88,
-    defaultMaterials: { ceiling: 'wood_perf', wall: 'wood_perf', floor: 'wood' }
   }
 ];
 
-export const OEM_BRAND_PRESETS: Array<{
+export interface BrandCatalogPreset {
+  shortLabel: string;
+  category: 'mainstream' | 'oem';
+  tierTag: string;
   brand: BrandConfig;
   catalog: SpeakerModel[];
-}> = [
+}
+
+export const OEM_BRAND_PRESETS: BrandCatalogPreset[] = [
   {
+    shortLabel: 'AURA',
+    category: 'oem',
+    tierTag: '默认白标',
     brand: {
       id: 'aura-native',
       brandName: 'AURA',
@@ -237,29 +266,525 @@ export const OEM_BRAND_PRESETS: Array<{
     catalog: DEFAULT_SPEAKER_CATALOG
   },
   {
+    shortLabel: 'JBL',
+    category: 'mainstream',
+    tierTag: '国际主流',
     brand: {
-      id: 'prosound-oem',
-      brandName: 'PROSOUND',
-      brandSub: '声韵工程',
-      slogan: '声韵专业音响 · 经销商 3D 智能选型与报价平台',
-      accentColor: '#38BDF8',
+      id: 'jbl-pro',
+      brandName: 'JBL Pro',
+      brandSub: '专业扩声',
+      slogan: 'JBL Professional 工程固定安装 · 3D 声场仿真与智能配单',
+      accentColor: '#00E599',
       logoDataUrl: null,
       salesCard: {
-        name: '陈明轩',
-        title: '华东大区技术支持经理',
-        phone: '139-2218-6609',
-        wechat: 'ProSound_Chen',
-        company: '声韵国际专业音响（上海）有限公司'
+        name: '林致远',
+        title: '高级音视频方案架构师',
+        phone: '138-0013-8826',
+        wechat: 'AURA_Audio_Lin',
+        company: '专业扩声系统集成方案部'
       }
     },
     catalog: [
-      { ...DEFAULT_SPEAKER_CATALOG[0], id: 'aura-c6', sku: 'PS-IC65', name: 'PROSOUND IC-65 同轴吸顶', listPrice: 1560, costPrice: 740 },
-      { ...DEFAULT_SPEAKER_CATALOG[1], id: 'aura-p12', sku: 'PS-VX12', name: 'PROSOUND VX-12 旗舰主扩', maxSPL: 131, listPrice: 8200, costPrice: 3800 },
-      { ...DEFAULT_SPEAKER_CATALOG[2], id: 'aura-l8', sku: 'PS-LA80', name: 'PROSOUND LA-80 线性音柱', listPrice: 6600, costPrice: 3050 },
-      { ...DEFAULT_SPEAKER_CATALOG[3], id: 'aura-f8', sku: 'PS-VX08', name: 'PROSOUND VX-08 紧凑补声', listPrice: 3800, costPrice: 1750 }
+      {
+        id: 'aura-c6',
+        sku: 'JBL-C26CT',
+        name: 'JBL Control 26CT 吸顶',
+        type: 'ceiling',
+        sensitivity: 89,
+        maxSPL: 112,
+        nominalPower: 22,
+        rmsWatts: 150,
+        impedance: '16Ω / 70V / 100V',
+        covH: 110,
+        covV: 110,
+        listPrice: 1850,
+        costPrice: 1050,
+        desc: '6.5寸同轴吸顶 · 宽角均匀覆盖 · 商业/会议经典'
+      },
+      {
+        id: 'aura-p12',
+        sku: 'JBL-AM5212-95',
+        name: 'JBL AM5212/95 主扩全频',
+        type: 'point',
+        sensitivity: 96,
+        maxSPL: 129,
+        nominalPower: 25,
+        rmsWatts: 300,
+        impedance: '8Ω',
+        covH: 90,
+        covV: 50,
+        listPrice: 12800,
+        costPrice: 7200,
+        desc: 'AE系列 12寸两分频工程主扩 · 报告厅/礼堂主力'
+      },
+      {
+        id: 'aura-l8',
+        sku: 'JBL-CBT70J1',
+        name: 'JBL CBT 70J-1 恒定波束音柱',
+        type: 'column',
+        sensitivity: 95,
+        maxSPL: 125,
+        nominalPower: 27,
+        rmsWatts: 500,
+        impedance: '8Ω',
+        covH: 150,
+        covV: 25,
+        listPrice: 7600,
+        costPrice: 4300,
+        desc: 'CBT 恒定波束控向阵列 · 强抑混响 · 高清晰语言'
+      },
+      {
+        id: 'aura-f8',
+        sku: 'JBL-AC18-95',
+        name: 'JBL AC18/95 紧凑补声',
+        type: 'point',
+        sensitivity: 92,
+        maxSPL: 120,
+        nominalPower: 24,
+        rmsWatts: 250,
+        impedance: '8Ω',
+        covH: 90,
+        covV: 50,
+        listPrice: 5900,
+        costPrice: 3300,
+        desc: '8寸可旋转号角工程补声 · 台唇与后场延时覆盖'
+      }
     ]
   },
   {
+    shortLabel: 'Bose',
+    category: 'mainstream',
+    tierTag: '国际主流',
+    brand: {
+      id: 'bose-pro',
+      brandName: 'Bose Pro',
+      brandSub: '建筑声学',
+      slogan: 'Bose Professional 高端会议与建筑空间扩声仿真方案',
+      accentColor: '#00E599',
+      logoDataUrl: null,
+      salesCard: {
+        name: '林致远',
+        title: '高级音视频方案架构师',
+        phone: '138-0013-8826',
+        wechat: 'AURA_Audio_Lin',
+        company: '专业扩声系统集成方案部'
+      }
+    },
+    catalog: [
+      {
+        id: 'aura-c6',
+        sku: 'BOSE-DM6C',
+        name: 'Bose DesignMax DM6C',
+        type: 'ceiling',
+        sensitivity: 88,
+        maxSPL: 109,
+        nominalPower: 20,
+        rmsWatts: 100,
+        impedance: '8Ω / 70V / 100V',
+        covH: 120,
+        covV: 120,
+        listPrice: 2450,
+        costPrice: 1380,
+        desc: '6.5寸同轴吸顶 · Dispersion Alignment 均匀覆盖'
+      },
+      {
+        id: 'aura-p12',
+        sku: 'BOSE-AMU208',
+        name: 'Bose AMU208 主扩全频',
+        type: 'point',
+        sensitivity: 95,
+        maxSPL: 126,
+        nominalPower: 25,
+        rmsWatts: 300,
+        impedance: '8Ω',
+        covH: 90,
+        covV: 60,
+        listPrice: 14600,
+        costPrice: 8200,
+        desc: 'ArenaMatch Utility 双8寸高声压紧凑主扩'
+      },
+      {
+        id: 'aura-l8',
+        sku: 'BOSE-MSA12X',
+        name: 'Bose Panaray MSA12X 音柱',
+        type: 'column',
+        sensitivity: 94,
+        maxSPL: 118,
+        nominalPower: 24,
+        rmsWatts: 600,
+        impedance: '有源 / Dante',
+        covH: 160,
+        covV: 20,
+        listPrice: 26800,
+        costPrice: 15500,
+        desc: '12单元可调波束数字线阵音柱 · 高混响厅堂利器'
+      },
+      {
+        id: 'aura-f8',
+        sku: 'BOSE-DM8S',
+        name: 'Bose DesignMax DM8S',
+        type: 'point',
+        sensitivity: 93,
+        maxSPL: 121,
+        nominalPower: 22,
+        rmsWatts: 150,
+        impedance: '8Ω / 70V / 100V',
+        covH: 130,
+        covV: 130,
+        listPrice: 4680,
+        costPrice: 2650,
+        desc: '8寸两分频壁挂补声 · 高级会议室/酒店宴会厅'
+      }
+    ]
+  },
+  {
+    shortLabel: 'QSC',
+    category: 'mainstream',
+    tierTag: '国际主流',
+    brand: {
+      id: 'qsc-pro',
+      brandName: 'QSC',
+      brandSub: 'Q-SYS 生态',
+      slogan: 'QSC AcousticDesign & E系列 · 智能会议与报告厅声场方案',
+      accentColor: '#00E599',
+      logoDataUrl: null,
+      salesCard: {
+        name: '林致远',
+        title: '高级音视频方案架构师',
+        phone: '138-0013-8826',
+        wechat: 'AURA_Audio_Lin',
+        company: '专业扩声系统集成方案部'
+      }
+    },
+    catalog: [
+      {
+        id: 'aura-c6',
+        sku: 'QSC-ADC6T',
+        name: 'QSC AD-C6T 吸顶音箱',
+        type: 'ceiling',
+        sensitivity: 89,
+        maxSPL: 111,
+        nominalPower: 22,
+        rmsWatts: 150,
+        impedance: '16Ω / 70V / 100V',
+        covH: 135,
+        covV: 135,
+        listPrice: 2180,
+        costPrice: 1220,
+        desc: '6.5寸 DMT 指向性匹配吸顶 · 宽角覆盖减少布点'
+      },
+      {
+        id: 'aura-p12',
+        sku: 'QSC-E112',
+        name: 'QSC E112 主扩全频',
+        type: 'point',
+        sensitivity: 96,
+        maxSPL: 128,
+        nominalPower: 26,
+        rmsWatts: 400,
+        impedance: '8Ω',
+        covH: 85,
+        covV: 85,
+        listPrice: 7900,
+        costPrice: 4450,
+        desc: '12寸高输出两分频主扩 · 报告厅与多功能演出'
+      },
+      {
+        id: 'aura-l8',
+        sku: 'QSC-ADS162T',
+        name: 'QSC AD-S162T 线阵音柱',
+        type: 'column',
+        sensitivity: 94,
+        maxSPL: 122,
+        nominalPower: 24,
+        rmsWatts: 250,
+        impedance: '8Ω / 70V / 100V',
+        covH: 145,
+        covV: 20,
+        listPrice: 8400,
+        costPrice: 4750,
+        desc: '16单元紧凑垂直控向音柱 · 建筑空间语音扩声'
+      },
+      {
+        id: 'aura-f8',
+        sku: 'QSC-ADS8T',
+        name: 'QSC AD-S8T 壁挂补声',
+        type: 'point',
+        sensitivity: 91,
+        maxSPL: 118,
+        nominalPower: 23,
+        rmsWatts: 200,
+        impedance: '8Ω / 70V / 100V',
+        covH: 105,
+        covV: 105,
+        listPrice: 4100,
+        costPrice: 2300,
+        desc: '8寸 DMT 两分频工程壁挂 · 侧场及后场延时补声'
+      }
+    ]
+  },
+  {
+    shortLabel: 'Yamaha',
+    category: 'mainstream',
+    tierTag: '国际主流',
+    brand: {
+      id: 'yamaha-pro',
+      brandName: 'Yamaha',
+      brandSub: '专业音频',
+      slogan: 'Yamaha Commercial Audio · 礼堂、报告厅与商业扩声方案',
+      accentColor: '#00E599',
+      logoDataUrl: null,
+      salesCard: {
+        name: '林致远',
+        title: '高级音视频方案架构师',
+        phone: '138-0013-8826',
+        wechat: 'AURA_Audio_Lin',
+        company: '专业扩声系统集成方案部'
+      }
+    },
+    catalog: [
+      {
+        id: 'aura-c6',
+        sku: 'YM-VXC6',
+        name: 'Yamaha VXC6 吸顶音箱',
+        type: 'ceiling',
+        sensitivity: 86,
+        maxSPL: 111,
+        nominalPower: 22,
+        rmsWatts: 150,
+        impedance: '8Ω / 70V / 100V',
+        covH: 110,
+        covV: 110,
+        listPrice: 1680,
+        costPrice: 950,
+        desc: '6.5寸低音反射式商用吸顶 · 清晰饱满自然音色'
+      },
+      {
+        id: 'aura-p12',
+        sku: 'YM-CZR12',
+        name: 'Yamaha CZR12 主扩全频',
+        type: 'point',
+        sensitivity: 97,
+        maxSPL: 129,
+        nominalPower: 26,
+        rmsWatts: 400,
+        impedance: '8Ω',
+        covH: 90,
+        covV: 60,
+        listPrice: 8900,
+        costPrice: 5100,
+        desc: '12寸高功率无源全频主扩 · 可旋转恒指向号角'
+      },
+      {
+        id: 'aura-l8',
+        sku: 'YM-VXL1-16',
+        name: 'Yamaha VXL1-16 纤薄音柱',
+        type: 'column',
+        sensitivity: 91,
+        maxSPL: 118,
+        nominalPower: 22,
+        rmsWatts: 160,
+        impedance: '12Ω',
+        covH: 170,
+        covV: 25,
+        listPrice: 6200,
+        costPrice: 3500,
+        desc: '16×1.5寸超薄线阵音柱 · 170°超宽水平语音覆盖'
+      },
+      {
+        id: 'aura-f8',
+        sku: 'YM-VXS8',
+        name: 'Yamaha VXS8 补声音箱',
+        type: 'point',
+        sensitivity: 91,
+        maxSPL: 117,
+        nominalPower: 22,
+        rmsWatts: 180,
+        impedance: '8Ω / 70V / 100V',
+        covH: 100,
+        covV: 100,
+        listPrice: 3650,
+        costPrice: 2050,
+        desc: '8寸两分频壁挂工程音箱 · 会议补声与商业空间'
+      }
+    ]
+  },
+  {
+    shortLabel: 'EV',
+    category: 'mainstream',
+    tierTag: '国际主流',
+    brand: {
+      id: 'ev-pro',
+      brandName: 'Electro-Voice',
+      brandSub: 'EV 工程扩声',
+      slogan: 'Electro-Voice 固定安装系列 · 高清晰度政企与场馆扩声方案',
+      accentColor: '#00E599',
+      logoDataUrl: null,
+      salesCard: {
+        name: '林致远',
+        title: '高级音视频方案架构师',
+        phone: '138-0013-8826',
+        wechat: 'AURA_Audio_Lin',
+        company: '专业扩声系统集成方案部'
+      }
+    },
+    catalog: [
+      {
+        id: 'aura-c6',
+        sku: 'EV-EVID-C62',
+        name: 'EV EVID-C6.2 吸顶音箱',
+        type: 'ceiling',
+        sensitivity: 91,
+        maxSPL: 115,
+        nominalPower: 22,
+        rmsWatts: 150,
+        impedance: '8Ω / 70V / 100V',
+        covH: 110,
+        covV: 110,
+        listPrice: 1750,
+        costPrice: 980,
+        desc: '6.5寸波导耦合高声压吸顶 · 兼顾语言与背景音乐'
+      },
+      {
+        id: 'aura-p12',
+        sku: 'EV-EVC1122',
+        name: 'EV EVC-1122-96 主扩',
+        type: 'point',
+        sensitivity: 97,
+        maxSPL: 128,
+        nominalPower: 25,
+        rmsWatts: 300,
+        impedance: '8Ω',
+        covH: 90,
+        covV: 55,
+        listPrice: 9200,
+        costPrice: 5250,
+        desc: '12寸两分频固定安装主扩 · 90°×55° 精准指向'
+      },
+      {
+        id: 'aura-l8',
+        sku: 'EV-LRC1100',
+        name: 'EV LRC-1100 线阵音柱',
+        type: 'column',
+        sensitivity: 94,
+        maxSPL: 123,
+        nominalPower: 24,
+        rmsWatts: 250,
+        impedance: '8Ω / 70V / 100V',
+        covH: 130,
+        covV: 20,
+        listPrice: 6900,
+        costPrice: 3900,
+        desc: '12单元垂直窄波束辐射音柱 · 远距清晰投射'
+      },
+      {
+        id: 'aura-f8',
+        sku: 'EV-EVC1082',
+        name: 'EV EVC-1082-96 补声',
+        type: 'point',
+        sensitivity: 94,
+        maxSPL: 123,
+        nominalPower: 23,
+        rmsWatts: 200,
+        impedance: '8Ω',
+        covH: 90,
+        covV: 60,
+        listPrice: 4800,
+        costPrice: 2700,
+        desc: '8寸高灵敏度两分频补声 · 延时区与侧区精准补盲'
+      }
+    ]
+  },
+  {
+    shortLabel: 'L-A',
+    category: 'mainstream',
+    tierTag: '旗舰演艺',
+    brand: {
+      id: 'lacoustics-pro',
+      brandName: 'L-Acoustics',
+      brandSub: '旗舰剧院',
+      slogan: 'L-Acoustics 剧院、大型礼堂与高端演艺参考级声场方案',
+      accentColor: '#00E599',
+      logoDataUrl: null,
+      salesCard: {
+        name: '林致远',
+        title: '高级音视频方案架构师',
+        phone: '138-0013-8826',
+        wechat: 'AURA_Audio_Lin',
+        company: '专业扩声系统集成方案部'
+      }
+    },
+    catalog: [
+      {
+        id: 'aura-c6',
+        sku: 'LA-X4I',
+        name: 'L-Acoustics X4i 同轴',
+        type: 'ceiling',
+        sensitivity: 90,
+        maxSPL: 116,
+        nominalPower: 20,
+        rmsWatts: 100,
+        impedance: '16Ω',
+        covH: 110,
+        covV: 110,
+        listPrice: 9600,
+        costPrice: 6200,
+        desc: '超紧凑 4寸同轴建筑安装 · 顶置补声与台唇隐藏'
+      },
+      {
+        id: 'aura-p12',
+        sku: 'LA-A15I-W',
+        name: 'L-Acoustics A15i Wide',
+        type: 'point',
+        sensitivity: 101,
+        maxSPL: 141,
+        nominalPower: 28,
+        rmsWatts: 600,
+        impedance: '8Ω',
+        covH: 110,
+        covV: 30,
+        listPrice: 48500,
+        costPrice: 32000,
+        desc: '15寸恒曲率中距线声源主扩 · 旗舰剧院/宴会厅'
+      },
+      {
+        id: 'aura-l8',
+        sku: 'LA-SYVA',
+        name: 'L-Acoustics Syva 音柱',
+        type: 'column',
+        sensitivity: 98,
+        maxSPL: 137,
+        nominalPower: 28,
+        rmsWatts: 600,
+        impedance: '8Ω',
+        covH: 140,
+        covV: 26,
+        listPrice: 54000,
+        costPrice: 35800,
+        desc: '共线艺术声源 · 140°宽覆盖与35米远距清晰投射'
+      },
+      {
+        id: 'aura-f8',
+        sku: 'LA-X8I',
+        name: 'L-Acoustics X8i 补声',
+        type: 'point',
+        sensitivity: 94,
+        maxSPL: 129,
+        nominalPower: 24,
+        rmsWatts: 250,
+        impedance: '8Ω',
+        covH: 100,
+        covV: 100,
+        listPrice: 21500,
+        costPrice: 14200,
+        desc: '8寸同轴参考级固定安装补声 · 极低失真高动态'
+      }
+    ]
+  },
+  {
+    shortLabel: '华声智联',
+    category: 'oem',
+    tierTag: '国产政企',
     brand: {
       id: 'huasound-oem',
       brandName: '华声智联',

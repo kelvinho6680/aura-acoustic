@@ -117,13 +117,15 @@ export function SalesWizardModal({
       W: tpl.W,
       H: tpl.H,
       He: tpl.He,
+      seatingRakeDeg: tpl.seatingRakeDeg ?? 0,
+      ambientNoiseDb: tpl.ambientNoiseDb,
       ceilingType: tpl.ceilingType,
       pillars: tpl.pillars,
       sceneType: tpl.id
     });
     setTargetSPL(tpl.defaultTargetSPL);
-    if (tpl.id === 'retail') setDecorId('hard');
-    else if (tpl.id === 'meeting') setDecorId('acoustic');
+    if (tpl.id === 'classroom') setDecorId('hard');
+    else if (tpl.id === 'meeting' || tpl.id === 'cinema') setDecorId('acoustic');
     else setDecorId('balanced');
     if (!projectName || projectName.includes('方案')) {
       setProjectName(`${clientName ? clientName + '_' : ''}${tpl.name}扩声方案`);
