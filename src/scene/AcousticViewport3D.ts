@@ -763,6 +763,15 @@ export class AcousticViewport3D {
     this.callbacks.onImpulseProgress?.({ active: true, timeMs: 0, radiusM: 0 });
   }
 
+  /** Drops the 3D listening beacon programmatically (e.g. consumer Sweet Spot finder). */
+  public pinProbeAt(x: number, z: number) {
+    this.pinnedProbeCoords = { x, z };
+    this.needsRender = true;
+    if (this.currentState) {
+      this.rebuildPinnedProbeVisuals(this.currentState);
+    }
+  }
+
   /** Removes the pinned 3D listening probe and its arrival-time laser beams. */
   public clearPinnedProbe() {
     this.pinnedProbeCoords = null;

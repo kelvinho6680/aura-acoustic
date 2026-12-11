@@ -2099,10 +2099,15 @@ export function generateGuidedProposals(
     const rearY = Number(Math.min(room.H - 0.35, Math.max(room.He + 0.45, room.H * 0.6)).toFixed(2));
     const rearZ = Number((room.W * 0.43).toFixed(2));
     const full: PlacedSpeaker[] = [
-      ...base,
-      { id: nextSpeakerId('sur'), modelId: surrModel.id, x: rearX, y: rearY, z: -rearZ, pan: -130, tilt: -14, gain: -2.0 },
-      { id: nextSpeakerId('sur'), modelId: surrModel.id, x: rearX, y: rearY, z: rearZ, pan: 130, tilt: -14, gain: -2.0 }
+      ...base.map((s) => ({ ...s })),
+      { id: nextSpeakerId('sur'), modelId: surrModel.id, x: rearX, y: rearY, z: -rearZ, pan: -130, tilt: -14, gain: -3.5 },
+      { id: nextSpeakerId('sur'), modelId: surrModel.id, x: rearX, y: rearY, z: rearZ, pan: 130, tilt: -14, gain: -3.5 }
     ];
+    const evalSur = evaluateLayout(room, full, catalog, freq, targetSPL, usePrecisionISM, materials, false, { gw: 32, gh: 24 });
+    const shift = Math.max(-12, Math.min(6, targetSPL - evalSur.avg));
+    full.forEach((s) => {
+      s.gain = Number((s.gain + shift).toFixed(1));
+    });
     return autoAlignSpeakerDelays(full, 4);
   };
 

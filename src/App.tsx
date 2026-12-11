@@ -5,6 +5,12 @@ import { RightTelemetry } from './components/RightTelemetry';
 import { TopBar } from './components/TopBar';
 import { WaveDemoToolbar } from './components/WaveDemoToolbar';
 import { EntryPortalModal } from './components/EntryPortalModal';
+import { PersonalWorkspace } from './components/PersonalWorkspace';
+import {
+  createSpaceFromTemplate,
+  evaluateComfortGrade,
+  type PersonalSpaceItem
+} from './engine/floorplanAnalyzer';
 import {
   DEFAULT_SPEAKER_CATALOG,
   getTemplatesByDomain,
@@ -17,6 +23,7 @@ import {
   autoAlignSpeakerDelays,
   computeDiagnostics,
   generateCeilingPlan,
+  generateGuidedProposals,
   generateMainPALayout,
   nextSpeakerId,
   simulateAcousticState
@@ -36,6 +43,9 @@ const OemAdminModal = lazy(() =>
 );
 const SalesWizardModal = lazy(() =>
   import('./components/SalesWizardModal').then((m) => ({ default: m.SalesWizardModal }))
+);
+const FloorplanUploadModal = lazy(() =>
+  import('./components/FloorplanUploadModal').then((m) => ({ default: m.FloorplanUploadModal }))
 );
 const VerificationModal = lazy(() =>
   import('./components/VerificationModal').then((m) => ({ default: m.VerificationModal }))
@@ -80,7 +90,8 @@ import type {
   RoomConfig,
   SalesCard,
   SharePayload,
-  SpeakerModel
+  SpeakerModel,
+  TierKey
 } from './types/acoustic';
 
 const STORAGE_BRAND_KEY = 'aura_oem_brand_v1';
@@ -446,6 +457,118 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     [activeSpeakers, activeCatalog, room, pricing, brand.brandName]
   );
 
+  // Mount Three.js 3D Viewport refs (declared before callbacks that access them)
+  const viewportHostRef = useRef<HTMLDivElement | null>(null);
+  const vpRef = useRef<AcousticViewport3D | null>(null);
+
+  // Personal / Office consumer multi-room state (used when domain === 'personal')
+  const [personalSpaces, setPersonalSpaces] = useState<PersonalSpaceItem[]>(() => [
+    createSpaceFromTemplate('living', { id: 'default-living', name: '客厅影音区' })
+  ]);
+  const [activePersonalSpaceId, setActivePersonalSpaceId] = useState<string>('default-living');
+  const [floorplanOpen, setFloorplanOpen] = useState<boolean>(false);
+
+  const activePersonalSpace = useMemo(
+    () => personalSpaces.find((s) => s.id === activePersonalSpaceId) || personalSpaces[0],
+    [personalSpaces, activePersonalSpaceId]
+  );
+
+  const personalDecorMaterials = (decorId: 'hard' | 'balanced' | 'acoustic'): MaterialSelection => {
+    if (decorId === 'hard') return { ceiling: 'gypsum', wall: 'glass', floor: 'wood' };
+    if (decorId === 'acoustic') return { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' };
+    return { ceiling: 'mineral', wall: 'wood_perf', floor: 'carpet' };
+  };
+
+  const personalProposals = useMemo(() => {
+    if (domain !== 'personal' || !activePersonalSpace) return [];
+    const mats = personalDecorMaterials(activePersonalSpace.decorId);
+    return generateGuidedProposals(
+      {
+        domain: 'personal',
+        sceneId: activePersonalSpace.sceneType,
+        usages: activePersonalSpace.usages,
+        installPref: activePersonalSpace.installPref,
+        budgetLevel: 'balanced',
+        decorId: activePersonalSpace.decorId,
+        priority: activePersonalSpace.installPref === 'ceiling' ? 'minimal' : 'immersion',
+        room: activePersonalSpace.room,
+        targetSPL: activePersonalSpace.targetSPL
+      },
+      mats,
+      PERSONAL_SPEAKER_CATALOG,
+      '1000',
+      (sps) => calculateBom(sps, PERSONAL_SPEAKER_CATALOG, activePersonalSpace.room, pricing, brand.brandName).grandTotal,
+      true
+    );
+  }, [domain, activePersonalSpace, pricing, brand.brandName]);
+
+  const applyPersonalSpaceToViewport = useCallback(
+    (space: PersonalSpaceItem, nextTier?: TierKey) => {
+      const tier = nextTier ?? space.selectedTier;
+      const mats = personalDecorMaterials(space.decorId);
+      const props = generateGuidedProposals(
+        {
+          domain: 'personal',
+          sceneId: space.sceneType,
+          usages: space.usages,
+          installPref: space.installPref,
+          budgetLevel: 'balanced',
+          decorId: space.decorId,
+          priority: space.installPref === 'ceiling' ? 'minimal' : 'immersion',
+          room: space.room,
+          targetSPL: space.targetSPL
+        },
+        mats,
+        PERSONAL_SPEAKER_CATALOG,
+        '1000',
+        (sps) => calculateBom(sps, PERSONAL_SPEAKER_CATALOG, space.room, pricing, brand.brandName).grandTotal,
+        true
+      );
+      const chosen = props.find((p) => p.tier === tier) || props[1] || props[0];
+      setGhostMode(false);
+      setRoom(space.room);
+      setMaterials(mats);
+      setTargetSPL(space.targetSPL);
+      setProjectName(`${space.name}_音响方案`);
+      if (chosen) {
+        setSpeakers(chosen.speakers);
+      }
+      setSelectedSpeakerId(null);
+      setPricing((p) => ({ ...p, overrides: {} }));
+      vpRef.current?.clearPinnedProbe();
+    },
+    [pricing, brand.brandName]
+  );
+
+  const allPersonalRoomsGrandTotal = useMemo(() => {
+    if (domain !== 'personal') return bom.grandTotal;
+    if (personalSpaces.length <= 1) return bom.grandTotal;
+    return personalSpaces.reduce((acc, sp) => {
+      if (sp.id === activePersonalSpace.id) return acc + bom.grandTotal;
+      const mats = personalDecorMaterials(sp.decorId);
+      const props = generateGuidedProposals(
+        {
+          domain: 'personal',
+          sceneId: sp.sceneType,
+          usages: sp.usages,
+          installPref: sp.installPref,
+          budgetLevel: 'balanced',
+          decorId: sp.decorId,
+          priority: sp.installPref === 'ceiling' ? 'minimal' : 'immersion',
+          room: sp.room,
+          targetSPL: sp.targetSPL
+        },
+        mats,
+        PERSONAL_SPEAKER_CATALOG,
+        '1000',
+        (sps) => calculateBom(sps, PERSONAL_SPEAKER_CATALOG, sp.room, pricing, brand.brandName).grandTotal,
+        false
+      );
+      const chosen = props.find((p) => p.tier === sp.selectedTier) || props[1] || props[0];
+      return acc + (chosen?.estimatedTotal ?? 0);
+    }, 0);
+  }, [domain, personalSpaces, activePersonalSpace, bom.grandTotal, pricing, brand.brandName]);
+
   // Diagnostics list
   const diagnostics: DiagnosticItem[] = useMemo(() => {
     if (!showDiagnostics) return [];
@@ -453,9 +576,6 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   }, [showDiagnostics, room, metrics, activeSpeakers.length, targetSPL]);
 
   // Mount Three.js 3D Viewport
-  const viewportHostRef = useRef<HTMLDivElement | null>(null);
-  const vpRef = useRef<AcousticViewport3D | null>(null);
-
   useEffect(() => {
     const host = viewportHostRef.current;
     if (!host) return;
@@ -630,7 +750,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   );
 
   const handleSwitchDomain = useCallback(
-    (nextDomain: AppDomain, openWizardAfter = false) => {
+    (nextDomain: AppDomain, action: 'floorplan' | 'wizard' | 'workbench' = 'workbench') => {
       try {
         localStorage.setItem(STORAGE_DOMAIN_KEY, nextDomain);
         sessionStorage.setItem(SESSION_ENTRY_KEY, '1');
@@ -639,8 +759,26 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       }
       setDomain(nextDomain);
       setEntryPortalOpen(false);
-      const nextCat = nextDomain === 'personal' ? PERSONAL_SPEAKER_CATALOG : catalog;
-      const defaultTpl = getTemplatesByDomain(nextDomain)[0];
+      if (nextDomain === 'personal') {
+        const sp = activePersonalSpace || createSpaceFromTemplate('living', { id: 'default-living', name: '客厅影音区' });
+        applyPersonalSpaceToViewport(sp);
+        setShowCones(false);
+        setWaveAnimEnabled(true);
+        setShowRayTracing(true);
+        setHeatmapStyle('ease');
+        setViewMode('3d');
+        setTimeout(() => vpRef.current?.setCameraView('3d'), 40);
+        if (action === 'floorplan') {
+          setFloorplanOpen(true);
+        } else if (action === 'wizard') {
+          setWizardOpen(true);
+        } else {
+          showToast('已进入极简「个人 / 办公」空间，可上传户型图或直接点击房间测舒适度');
+        }
+        return;
+      }
+
+      const defaultTpl = getTemplatesByDomain('commercial')[0];
       if (defaultTpl) {
         const nextRoom: RoomConfig = {
           L: defaultTpl.L,
@@ -652,7 +790,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           ceilingType: defaultTpl.ceilingType,
           pillars: defaultTpl.pillars,
           sceneType: defaultTpl.id,
-          domain: nextDomain
+          domain: 'commercial'
         };
         setRoom(nextRoom);
         setMaterials(defaultTpl.defaultMaterials);
@@ -662,8 +800,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         }
         setProjectName(`${defaultTpl.name}_3D声场方案`);
         setGhostMode(false);
-        const layout = generateMainPALayout(nextRoom, nextCat, freq, defaultTpl.defaultTargetSPL, {
-          preferCompactPoint: nextDomain === 'personal',
+        setShowCones(true);
+        const layout = generateMainPALayout(nextRoom, catalog, freq, defaultTpl.defaultTargetSPL, {
           usePrecisionISM,
           materials: defaultTpl.defaultMaterials
         });
@@ -674,17 +812,13 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         setViewMode('3d');
         setTimeout(() => vpRef.current?.setCameraView('3d'), 40);
       }
-      if (openWizardAfter) {
+      if (action === 'wizard') {
         setWizardOpen(true);
       } else {
-        showToast(
-          nextDomain === 'personal'
-            ? '已切换至「个人 / 办公室」模式（轻量设备库与家居/办公 3D 场景）'
-            : '已切换至「商业 / 工程」模式（专业扩声设备库与国标验收）'
-        );
+        showToast('已切换至「商业 / 工程」专业工作台');
       }
     },
-    [catalog, freq, usePrecisionISM, showToast]
+    [activePersonalSpace, applyPersonalSpaceToViewport, catalog, freq, usePrecisionISM, showToast]
   );
 
   const handleSelectTemplate = (tplId: string) => {
@@ -928,43 +1062,135 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         </div>
       )}
 
-      {/* Hover SPL / STI Probe Tooltip */}
-      {hoverInfo && (
-        <div
-          style={{
-            left: Math.min(window.innerWidth - 185, hoverInfo.clientX + 16),
-            top: Math.max(66, hoverInfo.clientY - 56),
-            borderColor: `${brand.accentColor}66`
-          }}
-          className="no-print fixed pointer-events-none z-30 glass-panel rounded-xl px-3 py-1.5 border"
-        >
-          <div className="flex items-center gap-2">
-            <span style={{ backgroundColor: brand.accentColor }} className="w-2 h-2 rounded-full" />
-            {isStiHeatmap && typeof hoverInfo.sti === 'number' ? (
-              <span className="font-mono-num text-sm font-bold text-white">STI {hoverInfo.sti.toFixed(2)}</span>
-            ) : (
-              <span className="font-mono-num text-sm font-bold text-white">{hoverInfo.spl.toFixed(1)} dB</span>
-            )}
-          </div>
-          {typeof hoverInfo.sti === 'number' && typeof hoverInfo.drRatioDb === 'number' && (
-            <div className="font-mono-num text-[11px] text-[#D1D5DB] mt-0.5">
-              {isStiHeatmap ? `${hoverInfo.spl.toFixed(1)} dB` : `STI ${hoverInfo.sti.toFixed(2)}`} · D/R{' '}
-              {hoverInfo.drRatioDb > 0 ? '+' : ''}
-              {hoverInfo.drRatioDb.toFixed(1)} dB
+      {/* Hover Tooltip: Zero-Jargon Comfort Badge in Personal Mode, Full Technical Readout in Commercial Mode */}
+      {hoverInfo &&
+        (domain === 'personal' ? (
+          (() => {
+            const c = evaluateComfortGrade(hoverInfo.spl, targetSPL, hoverInfo.sti ?? metrics.sti, hoverInfo.drRatioDb ?? 0);
+            return (
+              <div
+                style={{
+                  left: Math.min(window.innerWidth - 210, hoverInfo.clientX + 16),
+                  top: Math.max(66, hoverInfo.clientY - 56),
+                  borderColor: `${c.color}70`
+                }}
+                className="no-print fixed pointer-events-none z-30 glass-panel rounded-xl px-3 py-2 border max-w-[210px]"
+              >
+                <div className="flex items-center gap-2">
+                  <span style={{ backgroundColor: c.color }} className="w-2.5 h-2.5 rounded-full shrink-0" />
+                  <span className="text-xs font-bold text-white">{c.label}</span>
+                  <span style={{ color: c.color }} className="font-mono-num text-[11px] font-semibold ml-auto">
+                    {c.score}分
+                  </span>
+                </div>
+                <div className="text-[10px] text-[#D1D5DB] mt-1 leading-snug">{c.summary}</div>
+                <div className="text-[10px] text-[#9CA3AF] mt-0.5">点击固定此处查看听感建议</div>
+              </div>
+            );
+          })()
+        ) : (
+          <div
+            style={{
+              left: Math.min(window.innerWidth - 185, hoverInfo.clientX + 16),
+              top: Math.max(66, hoverInfo.clientY - 56),
+              borderColor: `${brand.accentColor}66`
+            }}
+            className="no-print fixed pointer-events-none z-30 glass-panel rounded-xl px-3 py-1.5 border"
+          >
+            <div className="flex items-center gap-2">
+              <span style={{ backgroundColor: brand.accentColor }} className="w-2 h-2 rounded-full" />
+              {isStiHeatmap && typeof hoverInfo.sti === 'number' ? (
+                <span className="font-mono-num text-sm font-bold text-white">STI {hoverInfo.sti.toFixed(2)}</span>
+              ) : (
+                <span className="font-mono-num text-sm font-bold text-white">{hoverInfo.spl.toFixed(1)} dB</span>
+              )}
             </div>
-          )}
-          <div className="font-mono-num text-[11px] text-[#9CA3AF]">
-            X: {hoverInfo.x.toFixed(1)}m · Z: {hoverInfo.z.toFixed(1)}m
+            {typeof hoverInfo.sti === 'number' && typeof hoverInfo.drRatioDb === 'number' && (
+              <div className="font-mono-num text-[11px] text-[#D1D5DB] mt-0.5">
+                {isStiHeatmap ? `${hoverInfo.spl.toFixed(1)} dB` : `STI ${hoverInfo.sti.toFixed(2)}`} · D/R{' '}
+                {hoverInfo.drRatioDb > 0 ? '+' : ''}
+                {hoverInfo.drRatioDb.toFixed(1)} dB
+              </div>
+            )}
+            <div className="font-mono-num text-[11px] text-[#9CA3AF]">
+              X: {hoverInfo.x.toFixed(1)}m · Z: {hoverInfo.z.toFixed(1)}m
+            </div>
+            <div className="text-[10px] text-[#6B7280] mt-0.5">点击固定 3D 听音探针</div>
           </div>
-          <div className="text-[10px] text-[#6B7280] mt-0.5">点击固定 3D 听音探针</div>
-        </div>
-      )}
+        ))}
 
-      {/* 1. Top Branded Action Bar (First-principles streamlined header) */}
-      <TopBar
-        brand={brand}
-        domain={domain}
-        onDomainChange={(d) => handleSwitchDomain(d, false)}
+      {domain === 'personal' ? (
+        <PersonalWorkspace
+          brand={brand}
+          spaces={personalSpaces}
+          activeSpaceId={activePersonalSpace.id}
+          activeSpace={activePersonalSpace}
+          proposals={personalProposals}
+          catalog={PERSONAL_SPEAKER_CATALOG}
+          metrics={metrics}
+          viewMode={viewMode}
+          waveAnimEnabled={waveAnimEnabled}
+          showRayTracing={showRayTracing}
+          showFurniture={showFurniture}
+          pinnedProbe={pinnedProbe}
+          allRoomsGrandTotal={allPersonalRoomsGrandTotal}
+          onSelectSpace={(spaceId) => {
+            const sp = personalSpaces.find((s) => s.id === spaceId);
+            if (!sp) return;
+            setActivePersonalSpaceId(sp.id);
+            applyPersonalSpaceToViewport(sp);
+            setViewMode('3d');
+            setTimeout(() => vpRef.current?.setCameraView('3d'), 40);
+          }}
+          onAddQuickSpace={(sceneType) => {
+            const created = createSpaceFromTemplate(sceneType);
+            setPersonalSpaces((prev) => [...prev, created]);
+            setActivePersonalSpaceId(created.id);
+            applyPersonalSpaceToViewport(created);
+            showToast(`已新增「${created.name}」并生成 3 套推荐音响方案`);
+          }}
+          onUpdateActiveSpace={(patch) => {
+            const updated: PersonalSpaceItem = { ...activePersonalSpace, ...patch };
+            setPersonalSpaces((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+            applyPersonalSpaceToViewport(updated);
+          }}
+          onSelectTier={(tier) => {
+            const updated: PersonalSpaceItem = { ...activePersonalSpace, selectedTier: tier };
+            setPersonalSpaces((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+            applyPersonalSpaceToViewport(updated, tier);
+          }}
+          onSwitchToCommercial={() => handleSwitchDomain('commercial', 'workbench')}
+          onOpenFloorplanUpload={() => setFloorplanOpen(true)}
+          onOpenDeepWizard={() => setWizardOpen(true)}
+          onOpenBom={handleOpenBom}
+          onOpenH5={() => setH5Open(true)}
+          onViewModeChange={handleViewModeChange}
+          onPlaySoundWave={() => {
+            setWaveAnimEnabled(true);
+            handleTriggerImpulse();
+            showToast('正在演示声音从音箱向房间扩散的路径');
+          }}
+          onToggleRayTracing={() => {
+            setShowRayTracing((v) => {
+              const next = !v;
+              showToast(next ? '已显示声音碰到墙面和吊顶的反射路径' : '已隐藏墙面反射线');
+              return next;
+            });
+          }}
+          onToggleFurniture={() => setShowFurniture((v) => !v)}
+          onPinSweetSpot={(x, z) => {
+            vpRef.current?.pinProbeAt(x, z);
+            showToast('已在 3D 房间中标出最舒服的黄金听音位');
+          }}
+          onClearProbe={() => vpRef.current?.clearPinnedProbe()}
+        />
+      ) : (
+        <>
+          {/* 1. Top Branded Action Bar (Commercial Engineering Workbench) */}
+          <TopBar
+            brand={brand}
+            domain={domain}
+            onDomainChange={(d) => handleSwitchDomain(d, 'workbench')}
         projectName={projectName}
         onProjectNameChange={setProjectName}
         viewMode={viewMode}
@@ -980,7 +1206,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       <LeftWorkbench
         brand={brand}
         domain={domain}
-        onDomainChange={(d) => handleSwitchDomain(d, false)}
+        onDomainChange={(d) => handleSwitchDomain(d, 'workbench')}
         room={room}
         materials={materials}
         metrics={metrics}
@@ -1139,6 +1365,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         onTriggerCeilingAB={handleEnterGhostAB}
         onTriggerMainPA={() => handleRunMainPA()}
       />
+        </>
+      )}
 
       {/* First-Visit Dual-Entry Portal (Personal/Office vs Commercial) */}
       <EntryPortalModal
@@ -1153,11 +1381,30 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           }
           setEntryPortalOpen(false);
         }}
-        onChooseDomain={(nextDomain, openWizard) => handleSwitchDomain(nextDomain, openWizard)}
+        onChooseDomain={(nextDomain, action) => handleSwitchDomain(nextDomain, action)}
       />
 
       {/* ==================== LAZY-LOADED FLAGSHIP MODALS ==================== */}
       <Suspense fallback={<ModalLoadingFallback />}>
+        {floorplanOpen && (
+          <FloorplanUploadModal
+            open={floorplanOpen}
+            brand={brand}
+            onClose={() => setFloorplanOpen(false)}
+            onApplySpaces={(recognizedSpaces, planTitle) => {
+              setPersonalSpaces(recognizedSpaces);
+              const first = recognizedSpaces[0];
+              if (first) {
+                setActivePersonalSpaceId(first.id);
+                applyPersonalSpaceToViewport(first);
+                setProjectName(`${planTitle} · ${first.name}`);
+                setViewMode('3d');
+                setTimeout(() => vpRef.current?.setCameraView('3d'), 50);
+              }
+              showToast(`已识别并生成 ${recognizedSpaces.length} 个独立 3D 空间与专属音响方案`);
+            }}
+          />
+        )}
         {wizardOpen && (
           <SalesWizardModal
             open={wizardOpen}

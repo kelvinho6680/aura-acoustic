@@ -7,7 +7,7 @@ interface EntryPortalModalProps {
   currentDomain: AppDomain;
   brand: BrandConfig;
   onClose: () => void;
-  onChooseDomain: (domain: AppDomain, openWizard: boolean) => void;
+  onChooseDomain: (domain: AppDomain, action: 'floorplan' | 'wizard' | 'workbench') => void;
 }
 
 const ENTRY_CARDS: Array<{
@@ -23,16 +23,16 @@ const ENTRY_CARDS: Array<{
   {
     domain: 'personal',
     title: '个人 / 办公室',
-    subtitle: '家庭客厅影音 · 独立影音室 · 书房监听 · 小型视频会议室 · 开放办公区',
-    badge: '轻量精选 · 零门槛',
+    subtitle: '极简消费级界面 · 上传户型/平面图识别生成 3D · 直观查看声音传播、反射与最舒服听音位',
+    badge: '零术语 · 极简直观',
     icon: Home,
-    scenes: ['客厅影音', '家庭影音室', '书房监听', '小型会议室', '开放办公区'],
+    scenes: ['上传平面图识别', '客厅影音', '独立影音室', '书房监听', '小型会议室', '开放办公区'],
     highlights: [
-      '点选看电影 / 听歌 / 开会等需求，AI 自动匹配多套方案',
-      '轻量民用与办公设备清单（合并功放 / 5.1 AVR / 低音炮）',
-      '无舞台真实家居与办公 3D 场景 + 小房间低频驻波提示'
+      '上传户型/办公平面图，自动切分多个房间生成 3D 与各空间专属方案',
+      '零专业术语：只看听感舒适度热力图、声波传播动画、墙面反射与最佳坐姿位',
+      '轻量民用/办公设备清单（合并功放 / 5.1 影院功放 / 低音炮）'
     ],
-    ctaText: 'AI 勾选需求配方案'
+    ctaText: '上传户型 / 平面图生成 3D'
   },
   {
     domain: 'commercial',
@@ -164,7 +164,7 @@ export function EntryPortalModal({
                 <div className="space-y-2 pt-3 border-t border-white/10">
                   <button
                     type="button"
-                    onClick={() => onChooseDomain(card.domain, true)}
+                    onClick={() => onChooseDomain(card.domain, card.domain === 'personal' ? 'floorplan' : 'wizard')}
                     style={{ backgroundColor: accent }}
                     className="w-full py-2.5 px-4 rounded-xl text-black font-semibold text-[13px] hover:brightness-110 transition flex items-center justify-center gap-2 cursor-pointer"
                   >
@@ -174,10 +174,10 @@ export function EntryPortalModal({
                   </button>
                   <button
                     type="button"
-                    onClick={() => onChooseDomain(card.domain, false)}
+                    onClick={() => onChooseDomain(card.domain, 'workbench')}
                     className="w-full py-2 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.10] border border-white/12 text-[#E5E7EB] text-xs font-medium transition cursor-pointer"
                   >
-                    直接进入「{card.title}」3D 工作台
+                    {card.domain === 'personal' ? '直接体验极简 3D 空间' : '直接进入商业工程 3D 工作台'}
                   </button>
                 </div>
               </div>
