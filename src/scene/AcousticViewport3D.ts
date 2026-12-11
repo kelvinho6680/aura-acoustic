@@ -69,6 +69,7 @@ export interface ViewportSyncState {
   showFurniture: boolean;
   showContourGrid: boolean;
   heatOpacity: number;
+  heatmapVisible?: boolean;
   freq: FreqBand;
   accentColor: string;
   brandName: string;
@@ -516,6 +517,9 @@ export class AcousticViewport3D {
     this.rayAnimGroup.visible = showRays;
     this.updateHoverProbeAccent(nextState.accentColor);
 
+    const heatVisible = nextState.heatmapVisible ?? true;
+    this.heatmapMesh.visible = heatVisible;
+    this.heatmapFrameGroup.visible = heatVisible;
     this.heatmapMesh.material.opacity = nextState.heatOpacity;
     const targetSPL = nextState.targetSPL ?? 86;
     const heatmapStyle = nextState.heatmapStyle ?? 'ease';
@@ -524,7 +528,7 @@ export class AcousticViewport3D {
       ? `${activeGrid[0]?.toFixed(3)}_${activeGrid[Math.floor(activeGrid.length * 0.37)]?.toFixed(3)}_${activeGrid[Math.floor(activeGrid.length / 2)]?.toFixed(3)}_${activeGrid[activeGrid.length - 1]?.toFixed(3)}`
       : 'none';
     const heatKey = `${nextState.gridW}x${nextState.gridH}-${nextState.showContourGrid}-${targetSPL}-${heatmapStyle}-${nextState.room.L}x${nextState.room.W}-${nextState.room.ambientNoiseDb ?? 42}-${nextState.room.seatingRakeDeg ?? 0}-${Boolean(nextState.coherentPhase)}-${gridFingerprint}`;
-    if (activeGrid && heatKey !== this.lastHeatmapKey) {
+    if (heatVisible && activeGrid && heatKey !== this.lastHeatmapKey) {
       this.lastHeatmapKey = heatKey;
       this.drawHeatmap(
         activeGrid,

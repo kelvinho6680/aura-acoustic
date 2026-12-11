@@ -324,8 +324,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   const [showDiagnostics, setShowDiagnostics] = useState<boolean>(false);
 
   // Interactive Dynamic Sound-Field Demo state
-  const [waveAnimEnabled, setWaveAnimEnabled] = useState<boolean>(true);
-  const [showRayTracing, setShowRayTracing] = useState<boolean>(true);
+  const [waveAnimEnabled, setWaveAnimEnabled] = useState<boolean>(() => loadStoredDomain() !== 'personal');
+  const [showRayTracing, setShowRayTracing] = useState<boolean>(() => loadStoredDomain() !== 'personal');
   const [waveSpeed, setWaveSpeed] = useState<number>(1.0);
   const [audioEnabled, setAudioEnabled] = useState<boolean>(false);
   const [impulseInfo, setImpulseInfo] = useState<ImpulseTelemetry>({ active: false, timeMs: 0, radiusM: 0 });
@@ -637,6 +637,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       showFurniture,
       showContourGrid,
       heatOpacity,
+      heatmapVisible: domain === 'commercial',
       freq,
       accentColor: brand.accentColor,
       brandName: brand.brandName,
@@ -660,6 +661,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     activeCatalog,
     selectedSpeakerId,
     ghostMode,
+    domain,
     showCones,
     showFurniture,
     showContourGrid,
@@ -763,8 +765,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         const sp = activePersonalSpace || createSpaceFromTemplate('living', { id: 'default-living', name: '客厅影音区' });
         applyPersonalSpaceToViewport(sp);
         setShowCones(false);
-        setWaveAnimEnabled(true);
-        setShowRayTracing(true);
+        setWaveAnimEnabled(false);
+        setShowRayTracing(false);
         setHeatmapStyle('ease');
         setViewMode('3d');
         setTimeout(() => vpRef.current?.setCameraView('3d'), 40);
@@ -801,6 +803,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         setProjectName(`${defaultTpl.name}_3D声场方案`);
         setGhostMode(false);
         setShowCones(true);
+        setWaveAnimEnabled(true);
+        setShowRayTracing(true);
         const layout = generateMainPALayout(nextRoom, catalog, freq, defaultTpl.defaultTargetSPL, {
           usePrecisionISM,
           materials: defaultTpl.defaultMaterials
@@ -1166,9 +1170,14 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
           onOpenH5={() => setH5Open(true)}
           onViewModeChange={handleViewModeChange}
           onPlaySoundWave={() => {
-            setWaveAnimEnabled(true);
-            handleTriggerImpulse();
-            showToast('正在演示声音从音箱向房间扩散的路径');
+            const next = !waveAnimEnabled;
+            setWaveAnimEnabled(next);
+            if (next) {
+              handleTriggerImpulse();
+              showToast('正在演示声音从音箱向房间扩散的路径，再按一次可暂停');
+            } else {
+              showToast('已暂停声音传播动画');
+            }
           }}
           onToggleRayTracing={() => {
             setShowRayTracing((v) => {
