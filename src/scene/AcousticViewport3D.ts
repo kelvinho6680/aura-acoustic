@@ -1573,47 +1573,65 @@ export class AcousticViewport3D {
     this.roomGroup.add(outlineAnchor);
     this.heightScaledGroups.push(outlineAnchor);
 
-    // Stage + Lectern + Branded LED Presentation Screen
-    const stageDepth = Math.min(2.6, L * 0.16);
-    const stageH = 0.34;
+    const sceneType = st.room.sceneType || 'hall';
+    const isHomeScene = sceneType === 'living' || sceneType === 'home_cinema' || sceneType === 'study';
+    const isOfficeScene = sceneType === 'small_office' || sceneType === 'open_office' || sceneType === 'meeting';
+    const hasRaisedStage = !isHomeScene && !isOfficeScene;
+
+    // Stage + Lectern + Branded Presentation Screen (skipped for Home & Office interiors)
+    const stageDepth = hasRaisedStage ? Math.min(2.6, L * 0.16) : 0;
+    const stageH = hasRaisedStage ? 0.34 : 0;
     const stageW = W * 0.78;
     const stageX = -L / 2 + stageDepth / 2 + 0.05;
-
-    const stageMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(stageDepth, stageH, stageW),
-      new THREE.MeshStandardMaterial({ color: 0x1e1916, roughness: 0.55, metalness: 0.15 })
-    );
-    stageMesh.position.set(stageX, stageH / 2, 0);
-    stageMesh.castShadow = true;
-    stageMesh.receiveShadow = true;
-    this.roomGroup.add(stageMesh);
-
-    const stepLed = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, stageW - 0.1), stageStepLedMat);
-    stepLed.position.set(stageX + stageDepth / 2 + 0.01, 0.05, 0);
-    this.roomGroup.add(stepLed);
-
     const podiumMat = new THREE.MeshStandardMaterial({ color: 0x15181c, roughness: 0.35, metalness: 0.4 });
-    const podiumBody = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.05, 0.62), podiumMat);
-    podiumBody.position.set(stageX + stageDepth * 0.22, stageH + 0.525, -stageW * 0.24);
-    podiumBody.castShadow = true;
-    this.roomGroup.add(podiumBody);
 
-    const stageScreenGroup = new THREE.Group();
-    const scrW = Math.min(W * 0.56, 7.2);
-    const scrH = Math.min(H * 0.46, 2.8);
-    const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.08, scrH + 0.14, scrW + 0.14), podiumMat);
-    bezel.position.set(-L / 2 + 0.06, Math.max(stageH + scrH / 2 + 0.45, H * 0.52), 0);
-    stageScreenGroup.add(bezel);
+    if (hasRaisedStage) {
+      const stageMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(stageDepth, stageH, stageW),
+        new THREE.MeshStandardMaterial({ color: 0x1e1916, roughness: 0.55, metalness: 0.15 })
+      );
+      stageMesh.position.set(stageX, stageH / 2, 0);
+      stageMesh.castShadow = true;
+      stageMesh.receiveShadow = true;
+      this.roomGroup.add(stageMesh);
 
-    const screenPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(scrW, scrH),
-      new THREE.MeshBasicMaterial({ map: this.getStageScreenTexture(st.brandName, st.accentColor) })
-    );
-    screenPlane.rotation.y = Math.PI / 2;
-    screenPlane.position.set(-L / 2 + 0.11, bezel.position.y, 0);
-    stageScreenGroup.add(screenPlane);
-    this.roomGroup.add(stageScreenGroup);
-    this.heightScaledGroups.push(stageScreenGroup);
+      const stepLed = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, stageW - 0.1), stageStepLedMat);
+      stepLed.position.set(stageX + stageDepth / 2 + 0.01, 0.05, 0);
+      this.roomGroup.add(stepLed);
+
+      const podiumBody = new THREE.Mesh(new THREE.BoxGeometry(0.48, 1.05, 0.62), podiumMat);
+      podiumBody.position.set(stageX + stageDepth * 0.22, stageH + 0.525, -stageW * 0.24);
+      podiumBody.castShadow = true;
+      this.roomGroup.add(podiumBody);
+    }
+
+    if (sceneType !== 'open_office') {
+      const stageScreenGroup = new THREE.Group();
+      const scrW = isHomeScene
+        ? Math.min(W * (sceneType === 'study' ? 0.42 : 0.58), sceneType === 'home_cinema' ? 3.2 : 2.1)
+        : Math.min(W * 0.56, 7.2);
+      const scrH = isHomeScene
+        ? Math.min(H * 0.44, sceneType === 'study' ? 0.65 : sceneType === 'home_cinema' ? 1.65 : 1.15)
+        : Math.min(H * 0.46, 2.8);
+      const scrCenterY = isHomeScene
+        ? sceneType === 'study'
+          ? 1.18
+          : Math.min(H * 0.54, 1.48)
+        : Math.max(stageH + scrH / 2 + 0.45, H * 0.52);
+      const bezel = new THREE.Mesh(new THREE.BoxGeometry(0.07, scrH + 0.1, scrW + 0.1), podiumMat);
+      bezel.position.set(-L / 2 + 0.06, scrCenterY, 0);
+      stageScreenGroup.add(bezel);
+
+      const screenPlane = new THREE.Mesh(
+        new THREE.PlaneGeometry(scrW, scrH),
+        new THREE.MeshBasicMaterial({ map: this.getStageScreenTexture(st.brandName, st.accentColor) })
+      );
+      screenPlane.rotation.y = Math.PI / 2;
+      screenPlane.position.set(-L / 2 + 0.105, scrCenterY, 0);
+      stageScreenGroup.add(screenPlane);
+      this.roomGroup.add(stageScreenGroup);
+      this.heightScaledGroups.push(stageScreenGroup);
+    }
 
     // Structural pillars (grouped so they smoothly morph height with 2D architectural floorplan cut)
     const pillarCoords = getPillarCoords(st.room);
@@ -1668,7 +1686,13 @@ export class AcousticViewport3D {
     }
 
     if (st.showFurniture) {
-      this.buildAudienceSeating(st.room, stageDepth, pillarCoords);
+      if (isHomeScene) {
+        this.buildHomeInterior(st.room);
+      } else if (isOfficeScene) {
+        this.buildOfficeInterior(st.room);
+      } else {
+        this.buildAudienceSeating(st.room, stageDepth, pillarCoords);
+      }
     }
 
     // Conform Heatmap Plane Geometry to Raked Audience Listening Surface
@@ -1720,6 +1744,147 @@ export class AcousticViewport3D {
     this.buildArchitecturalOverlays(st);
     this.updateSmartCutaway(0, true);
     this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private buildHomeInterior(room: RoomConfig) {
+    const { L, W, sceneType } = room;
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x2c241d, roughness: 0.62, metalness: 0.08 });
+    const sofaMat = new THREE.MeshStandardMaterial({ color: 0x232933, roughness: 0.88, metalness: 0.04 });
+    const rugMat = new THREE.MeshStandardMaterial({ color: 0x1a2028, roughness: 0.95, metalness: 0.02 });
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x454d58, roughness: 0.35, metalness: 0.72 });
+
+    if (sceneType === 'study') {
+      // Minimalist desk + ergonomic chair at sweet spot
+      const deskW = Math.min(1.8, W * 0.58);
+      const deskD = 0.76;
+      const deskX = -L / 2 + deskD / 2 + 0.22;
+      const deskTop = new THREE.Mesh(new THREE.BoxGeometry(deskD, 0.05, deskW), woodMat);
+      deskTop.position.set(deskX, 0.75, 0);
+      deskTop.castShadow = true;
+      deskTop.receiveShadow = true;
+      this.roomGroup.add(deskTop);
+
+      [-deskW * 0.44, deskW * 0.44].forEach((lz) => {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(deskD * 0.86, 0.73, 0.05), metalMat);
+        leg.position.set(deskX, 0.365, lz);
+        this.roomGroup.add(leg);
+      });
+
+      const chairX = deskX + 0.85;
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.09, 0.52), sofaMat);
+      seat.position.set(chairX, 0.46, 0);
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.62, 0.50), sofaMat);
+      back.position.set(chairX + 0.24, 0.78, 0);
+      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.24, 0.42, 8), metalMat);
+      base.position.set(chairX, 0.21, 0);
+      this.roomGroup.add(seat, back, base);
+      return;
+    }
+
+    // Living Room / Home Cinema: Low Media Console + Area Rug + Coffee Table + Sofa(s)
+    const consoleW = Math.min(W * 0.58, 2.6);
+    const consoleMesh = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.44, consoleW), woodMat);
+    consoleMesh.position.set(-L / 2 + 0.34, 0.22, 0);
+    consoleMesh.castShadow = true;
+    consoleMesh.receiveShadow = true;
+    this.roomGroup.add(consoleMesh);
+
+    const rug = new THREE.Mesh(new THREE.BoxGeometry(Math.min(L * 0.48, 2.8), 0.018, Math.min(W * 0.62, 3.0)), rugMat);
+    rug.position.set(L * 0.02, 0.009, 0);
+    rug.receiveShadow = true;
+    this.roomGroup.add(rug);
+
+    const sofaW = Math.min(W * 0.62, 2.9);
+    const sofaRows = sceneType === 'home_cinema' && L >= 5.5 ? [L * 0.08, L * 0.34] : [L * 0.16];
+    sofaRows.forEach((sx) => {
+      const floorY = getAudienceFloorHeightAtX(room, sx);
+      const seat = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.38, sofaW), sofaMat);
+      seat.position.set(sx, floorY + 0.22, 0);
+      seat.castShadow = true;
+      seat.receiveShadow = true;
+
+      const back = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.62, sofaW), sofaMat);
+      back.position.set(sx + 0.36, floorY + 0.54, 0);
+      back.castShadow = true;
+
+      const armL = new THREE.Mesh(new THREE.BoxGeometry(0.86, 0.56, 0.16), sofaMat);
+      armL.position.set(sx, floorY + 0.32, -sofaW / 2 - 0.07);
+      const armR = armL.clone();
+      armR.position.z = sofaW / 2 + 0.07;
+
+      this.roomGroup.add(seat, back, armL, armR);
+    });
+
+    if (sceneType === 'living') {
+      const table = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, Math.min(1.3, W * 0.34)), woodMat);
+      table.position.set(-L * 0.08, 0.18, 0);
+      table.castShadow = true;
+      table.receiveShadow = true;
+      this.roomGroup.add(table);
+    }
+  }
+
+  private buildOfficeInterior(room: RoomConfig) {
+    const { L, W, sceneType } = room;
+    const deskMat = new THREE.MeshStandardMaterial({ color: 0x2a2f36, roughness: 0.45, metalness: 0.2 });
+    const chairMat = new THREE.MeshStandardMaterial({ color: 0x1a1e24, roughness: 0.85, metalness: 0.08 });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x454d58, roughness: 0.35, metalness: 0.72 });
+
+    if (sceneType === 'open_office') {
+      // Modular workstation desk islands
+      const cols = Math.max(2, Math.floor((L - 2.4) / 3.4));
+      const rows = Math.max(1, Math.floor((W - 1.8) / 3.0));
+      for (let i = 0; i < cols; i++) {
+        for (let j = 0; j < rows; j++) {
+          const ix = -L / 2 + ((i + 0.5) / cols) * L;
+          const iz = -W / 2 + ((j + 0.5) / rows) * W;
+          const desk = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 1.4), deskMat);
+          desk.position.set(ix, 0.74, iz);
+          desk.castShadow = true;
+          desk.receiveShadow = true;
+          const divider = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.34, 0.04), legMat);
+          divider.position.set(ix, 0.94, iz);
+          this.roomGroup.add(desk, divider);
+
+          [-0.95, 0.95].forEach((dz) => {
+            [-0.4, 0.4].forEach((dx) => {
+              const ch = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.44, 0.44), chairMat);
+              ch.position.set(ix + dx, 0.24, iz + dz);
+              this.roomGroup.add(ch);
+            });
+          });
+        }
+      }
+      return;
+    }
+
+    // Small Office / Executive Meeting Room: Sleek centered conference table + chairs
+    const tblL = Math.min(L * 0.56, 5.2);
+    const tblW = Math.min(W * 0.36, 1.9);
+    const tblX = 0.2;
+    const top = new THREE.Mesh(new THREE.BoxGeometry(tblL, 0.06, tblW), deskMat);
+    top.position.set(tblX, 0.75, 0);
+    top.castShadow = true;
+    top.receiveShadow = true;
+    this.roomGroup.add(top);
+
+    [-tblL * 0.32, tblL * 0.32].forEach((lx) => {
+      const ped = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.72, tblW * 0.55), legMat);
+      ped.position.set(tblX + lx, 0.36, 0);
+      this.roomGroup.add(ped);
+    });
+
+    const seatsPerSide = Math.max(2, Math.floor(tblL / 0.85));
+    for (let i = 0; i < seatsPerSide; i++) {
+      const cx = tblX - tblL / 2 + ((i + 0.5) / seatsPerSide) * tblL;
+      [-tblW / 2 - 0.38, tblW / 2 + 0.38].forEach((cz) => {
+        const seat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.08, 0.44), chairMat);
+        seat.position.set(cx, 0.45, cz);
+        const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.46, 0.08), chairMat);
+        back.position.set(cx, 0.68, cz + (cz > 0 ? 0.2 : -0.2));
+        this.roomGroup.add(seat, back);
+      });
+    }
   }
 
   private buildAudienceSeating(room: RoomConfig, stageDepth: number, pillarCoords: Array<{ x: number; z: number; r: number }>) {

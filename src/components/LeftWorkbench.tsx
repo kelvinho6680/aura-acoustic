@@ -1,12 +1,14 @@
 import { ChevronLeft, Crosshair, Home, Layers, Plus, Settings2, Speaker } from 'lucide-react';
 import { useState } from 'react';
-import { MATERIAL_CATALOG, OEM_BRAND_PRESETS, ROOM_TEMPLATES } from '../data/catalog';
+import { getTemplatesByDomain, MATERIAL_CATALOG, OEM_BRAND_PRESETS } from '../data/catalog';
 import { DEFAULT_AMBIENT_NOISE_DB } from '../engine/acoustics';
 import { formatCurrency } from '../engine/bomEngine';
 import { hasUsableMeasuredPolar } from '../engine/polarParser';
+import { InlineNumberInput } from './InlineNumberInput';
 import { VenueIllustration } from './VenueIllustration';
 import type {
   AcousticMetrics,
+  AppDomain,
   BrandConfig,
   CeilingType,
   MaterialSelection,
@@ -18,6 +20,8 @@ type LeftTab = 'room' | 'material' | 'speaker' | 'probe';
 
 interface LeftWorkbenchProps {
   brand: BrandConfig;
+  domain: AppDomain;
+  onDomainChange: (domain: AppDomain) => void;
   room: RoomConfig;
   materials: MaterialSelection;
   metrics: AcousticMetrics;
@@ -46,6 +50,8 @@ const TAB_TITLES: Record<LeftTab, string> = {
 
 export function LeftWorkbench({
   brand,
+  domain,
+  onDomainChange,
   room,
   materials,
   metrics,
@@ -148,16 +154,37 @@ export function LeftWorkbench({
             {/* TAB 1: ROOM (Zero-Scroll Compact Architectural Layout) */}
             {activeTab === 'room' && (
               <div className="space-y-3">
-                {/* 6 Compact Industry Venue Templates */}
+                {/* Dual-Domain Venue Templates */}
                 <div>
-                  <div className="flex items-center justify-between text-[11px] mb-1.5">
-                    <span className="font-medium text-[#9CA3AF]">快速行业场地模板</span>
+                  <div className="flex items-center justify-between gap-1.5 text-[11px] mb-1.5">
+                    <div className="flex items-center bg-[#0B0E12] p-0.5 rounded-lg border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => onDomainChange('personal')}
+                        style={domain === 'personal' ? { backgroundColor: `${accent}26`, color: accent } : undefined}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                          domain === 'personal' ? '' : 'text-[#9CA3AF] hover:text-white'
+                        }`}
+                      >
+                        个人/办公
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDomainChange('commercial')}
+                        style={domain === 'commercial' ? { backgroundColor: `${accent}26`, color: accent } : undefined}
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-semibold transition cursor-pointer ${
+                          domain === 'commercial' ? '' : 'text-[#9CA3AF] hover:text-white'
+                        }`}
+                      >
+                        商业工程
+                      </button>
+                    </div>
                     <span className="font-mono-num text-[10px] text-[#6B7280]">
-                      {room.L.toFixed(0)}×{room.W.toFixed(0)}×{room.H.toFixed(1)}m
+                      {Number(room.L.toFixed(2))}×{Number(room.W.toFixed(2))}×{Number(room.H.toFixed(2))}m
                     </span>
                   </div>
                   <div className="grid grid-cols-2 gap-1.5">
-                    {ROOM_TEMPLATES.map((tpl) => {
+                    {getTemplatesByDomain(domain).map((tpl) => {
                       const active = room.sceneType === tpl.id;
                       return (
                         <button
@@ -203,46 +230,79 @@ export function LeftWorkbench({
 
                 {/* Compact 2-Column Geometry & Acoustic Parameters Grid (All 6 sliders visible with ZERO scrolling) */}
                 <div className="grid grid-cols-2 gap-x-3 gap-y-2.5 pt-2.5 border-t border-white/10">
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
+                  <div className="group">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="text-[#9CA3AF]">长度 L</span>
-                      <span className="font-mono-num font-semibold text-white">{room.L.toFixed(1)}m</span>
+                      <InlineNumberInput
+                        value={room.L}
+                        min={3}
+                        max={32}
+                        step={0.1}
+                        decimals={1}
+                        maxDecimals={2}
+                        unit="m"
+                        accent={accent}
+                        ariaLabel="房间长度 L (米)"
+                        onChange={(L) => onRoomChange({ L })}
+                      />
                     </div>
                     <input
                       type="range"
-                      min={6}
+                      min={3}
                       max={32}
-                      step={0.5}
+                      step={0.1}
                       value={room.L}
                       onChange={(e) => onRoomChange({ L: parseFloat(e.target.value) })}
                       className="aura-slider"
                     />
                   </div>
 
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
+                  <div className="group">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="text-[#9CA3AF]">宽度 W</span>
-                      <span className="font-mono-num font-semibold text-white">{room.W.toFixed(1)}m</span>
+                      <InlineNumberInput
+                        value={room.W}
+                        min={2.5}
+                        max={24}
+                        step={0.1}
+                        decimals={1}
+                        maxDecimals={2}
+                        unit="m"
+                        accent={accent}
+                        ariaLabel="房间宽度 W (米)"
+                        onChange={(W) => onRoomChange({ W })}
+                      />
                     </div>
                     <input
                       type="range"
-                      min={5}
+                      min={2.5}
                       max={24}
-                      step={0.5}
+                      step={0.1}
                       value={room.W}
                       onChange={(e) => onRoomChange({ W: parseFloat(e.target.value) })}
                       className="aura-slider"
                     />
                   </div>
 
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
+                  <div className="group">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="text-[#9CA3AF]">净高 H</span>
-                      <span className="font-mono-num font-semibold text-white">{room.H.toFixed(1)}m</span>
+                      <InlineNumberInput
+                        value={room.H}
+                        min={2.3}
+                        max={9.0}
+                        step={0.1}
+                        decimals={1}
+                        maxDecimals={2}
+                        unit="m"
+                        accent={accent}
+                        ariaLabel="房间净高 H (米)"
+                        onChange={(H) => onRoomChange({ H })}
+                      />
                     </div>
                     <input
                       type="range"
-                      min={2.8}
+                      min={2.3}
                       max={9.0}
                       step={0.1}
                       value={room.H}
@@ -251,10 +311,21 @@ export function LeftWorkbench({
                     />
                   </div>
 
-                  <div>
-                    <div className="flex justify-between text-[11px] mb-1">
+                  <div className="group">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="text-[#9CA3AF]">耳高 He</span>
-                      <span className="font-mono-num font-semibold text-white">{room.He.toFixed(2)}m</span>
+                      <InlineNumberInput
+                        value={room.He}
+                        min={0.8}
+                        max={1.8}
+                        step={0.05}
+                        decimals={2}
+                        maxDecimals={2}
+                        unit="m"
+                        accent={accent}
+                        ariaLabel="听众耳高 He (米)"
+                        onChange={(He) => onRoomChange({ He })}
+                      />
                     </div>
                     <input
                       type="range"
@@ -267,12 +338,21 @@ export function LeftWorkbench({
                     />
                   </div>
 
-                  <div title="0° 平地 · 6° 报告厅 · 10° 阶梯 · 15° 剧场">
-                    <div className="flex justify-between text-[11px] mb-1">
+                  <div className="group" title="0° 平地 · 6° 报告厅 · 10° 阶梯 · 15° 剧场">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="text-[#9CA3AF]">听众坡度</span>
-                      <span className="font-mono-num font-semibold text-white">
-                        {(room.seatingRakeDeg ?? 0).toFixed(0)}°
-                      </span>
+                      <InlineNumberInput
+                        value={room.seatingRakeDeg ?? 0}
+                        min={0}
+                        max={15}
+                        step={0.5}
+                        decimals={0}
+                        maxDecimals={1}
+                        unit="°"
+                        accent={accent}
+                        ariaLabel="听众坡度 (度)"
+                        onChange={(seatingRakeDeg) => onRoomChange({ seatingRakeDeg })}
+                      />
                     </div>
                     <input
                       type="range"
@@ -285,12 +365,21 @@ export function LeftWorkbench({
                     />
                   </div>
 
-                  <div title="会议 35 · 报告厅 42 · 展厅 60 · 场馆 75+ dBA">
-                    <div className="flex justify-between text-[11px] mb-1">
+                  <div className="group" title="会议 35 · 报告厅 42 · 展厅 60 · 场馆 75+ dBA">
+                    <div className="flex items-center justify-between text-[11px] mb-1">
                       <span className="text-[#9CA3AF]">环境底噪</span>
-                      <span className="font-mono-num font-semibold text-white">
-                        {room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB}dBA
-                      </span>
+                      <InlineNumberInput
+                        value={room.ambientNoiseDb ?? DEFAULT_AMBIENT_NOISE_DB}
+                        min={30}
+                        max={80}
+                        step={1}
+                        decimals={0}
+                        maxDecimals={0}
+                        unit="dBA"
+                        accent={accent}
+                        ariaLabel="环境底噪 (dBA)"
+                        onChange={(ambientNoiseDb) => onRoomChange({ ambientNoiseDb: Math.round(ambientNoiseDb) })}
+                      />
                     </div>
                     <input
                       type="range"
@@ -411,53 +500,69 @@ export function LeftWorkbench({
               </div>
             )}
 
-            {/* TAB 3: BRAND SPEAKER LIBRARY (With 1-Click Mainstream Pro-Audio Brand Switcher) */}
+            {/* TAB 3: BRAND SPEAKER LIBRARY */}
             {activeTab === 'speaker' && (
               <div className="space-y-2.5">
-                {/* 1-Click Brand Catalog Presets */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-[#9CA3AF]">快速切换主流品牌库</span>
+                {domain === 'personal' ? (
+                  <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2.5 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold text-white">个人 / 办公轻量设备库</div>
+                      <div className="text-[10px] text-[#9CA3AF] mt-0.5">适配书架、壁挂音柱、吸顶与客厅主箱</div>
+                    </div>
                     <button
                       type="button"
-                      onClick={onOpenOemCatalog}
+                      onClick={() => onDomainChange('commercial')}
                       style={{ color: accent }}
-                      className="text-[11px] font-medium hover:brightness-125 flex items-center gap-1 transition cursor-pointer"
+                      className="text-[10px] font-semibold shrink-0 hover:brightness-125 transition cursor-pointer"
                     >
-                      <Settings2 className="w-3 h-3" />
-                      自定义 / 极坐标
+                      切工程库
                     </button>
                   </div>
-                  <div className="grid grid-cols-4 gap-1 bg-[#0B0E12] p-1 rounded-xl border border-white/10">
-                    {OEM_BRAND_PRESETS.map((preset) => {
-                      const active = brand.id === preset.brand.id;
-                      return (
-                        <button
-                          key={preset.brand.id}
-                          type="button"
-                          onClick={() => onApplyBrandPreset(preset.brand.id)}
-                          title={`一键切换至 ${preset.brand.brandName}（${preset.brand.brandSub}）产品库`}
-                          style={
-                            active
-                              ? {
-                                  backgroundColor: `${accent}26`,
-                                  borderColor: `${accent}80`,
-                                  color: accent
-                                }
-                              : undefined
-                          }
-                          className={`h-7 px-1 rounded-lg border text-[10px] font-semibold truncate transition cursor-pointer ${
-                            active
-                              ? 'shadow-sm'
-                              : 'border-transparent text-[#9CA3AF] hover:text-white hover:bg-white/[0.05]'
-                          }`}
-                        >
-                          {preset.shortLabel}
-                        </button>
-                      );
-                    })}
+                ) : (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-[#9CA3AF]">快速切换主流品牌库</span>
+                      <button
+                        type="button"
+                        onClick={onOpenOemCatalog}
+                        style={{ color: accent }}
+                        className="text-[11px] font-medium hover:brightness-125 flex items-center gap-1 transition cursor-pointer"
+                      >
+                        <Settings2 className="w-3 h-3" />
+                        自定义 / 极坐标
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1 bg-[#0B0E12] p-1 rounded-xl border border-white/10">
+                      {OEM_BRAND_PRESETS.map((preset) => {
+                        const active = brand.id === preset.brand.id;
+                        return (
+                          <button
+                            key={preset.brand.id}
+                            type="button"
+                            onClick={() => onApplyBrandPreset(preset.brand.id)}
+                            title={`一键切换至 ${preset.brand.brandName}（${preset.brand.brandSub}）产品库`}
+                            style={
+                              active
+                                ? {
+                                    backgroundColor: `${accent}26`,
+                                    borderColor: `${accent}80`,
+                                    color: accent
+                                  }
+                                : undefined
+                            }
+                            className={`h-7 px-1 rounded-lg border text-[10px] font-semibold truncate transition cursor-pointer ${
+                              active
+                                ? 'shadow-sm'
+                                : 'border-transparent text-[#9CA3AF] hover:text-white hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            {preset.shortLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 {/* Speaker Models in Active Brand Catalog */}
                 <div className="space-y-1.5">
@@ -507,10 +612,21 @@ export function LeftWorkbench({
             {/* TAB 4: PROBE / HEATMAP */}
             {activeTab === 'probe' && (
               <div className="space-y-4">
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
+                <div className="group">
+                  <div className="flex items-center justify-between text-xs mb-1.5">
                     <span className="text-[#9CA3AF]">目标声压级</span>
-                    <span className="font-mono-num font-medium text-white">{targetSPL} dB</span>
+                    <InlineNumberInput
+                      value={targetSPL}
+                      min={75}
+                      max={95}
+                      step={1}
+                      decimals={0}
+                      maxDecimals={0}
+                      unit="dB"
+                      accent={accent}
+                      ariaLabel="目标声压级 (dB)"
+                      onChange={(v) => onTargetSPLChange(Math.round(v))}
+                    />
                   </div>
                   <input
                     type="range"
@@ -522,10 +638,22 @@ export function LeftWorkbench({
                     className="aura-slider"
                   />
                 </div>
-                <div>
-                  <div className="flex justify-between text-xs mb-1.5">
+                <div className="group">
+                  <div className="flex items-center justify-between text-xs mb-1.5">
                     <span className="text-[#9CA3AF]">热力图透明度</span>
-                    <span className="font-mono-num font-medium text-white">{Math.round(heatOpacity * 100)}%</span>
+                    <InlineNumberInput
+                      value={heatOpacity}
+                      min={0.2}
+                      max={1}
+                      step={0.02}
+                      decimals={0}
+                      maxDecimals={0}
+                      displayScale={100}
+                      unit="%"
+                      accent={accent}
+                      ariaLabel="热力图透明度 (%)"
+                      onChange={onHeatOpacityChange}
+                    />
                   </div>
                   <input
                     type="range"

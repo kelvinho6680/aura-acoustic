@@ -1,4 +1,4 @@
-import type { AuxiliaryProduct, BrandConfig, GbStandardId, MaterialOption, RoomConfig, SpeakerModel } from '../types/acoustic';
+import type { AppDomain, AuxiliaryProduct, BrandConfig, GbStandardId, MaterialOption, RoomConfig, SpeakerModel } from '../types/acoustic';
 
 export const DEFAULT_SPEAKER_CATALOG: SpeakerModel[] = [
   {
@@ -144,6 +144,144 @@ export const DEFAULT_AUX_CATALOG: AuxiliaryProduct[] = [
   }
 ];
 
+export const PERSONAL_SCENE_IDS = new Set([
+  'living',
+  'home_cinema',
+  'study',
+  'small_office',
+  'open_office'
+]);
+
+export function isPersonalRoom(room: Pick<RoomConfig, 'domain' | 'sceneType'>): boolean {
+  if (room.domain === 'personal') return true;
+  if (room.domain === 'commercial') return false;
+  return Boolean(room.sceneType && PERSONAL_SCENE_IDS.has(room.sceneType));
+}
+
+export const PERSONAL_SPEAKER_CATALOG: SpeakerModel[] = [
+  {
+    id: 'home-s4',
+    sku: 'AU-S4C',
+    name: 'AURA S4 隐形吸顶音箱',
+    type: 'ceiling',
+    sensitivity: 89,
+    maxSPL: 105,
+    nominalPower: 16,
+    rmsWatts: 40,
+    impedance: '8Ω',
+    covH: 120,
+    covV: 120,
+    listPrice: 680,
+    costPrice: 340,
+    desc: '超薄无边框吸顶 · 隐形融入吊顶 · 客厅背景/开放办公首选'
+  },
+  {
+    id: 'home-m5',
+    sku: 'AU-M5',
+    name: 'AURA M5 书架/壁挂监听',
+    type: 'point',
+    sensitivity: 88,
+    maxSPL: 106,
+    nominalPower: 18,
+    rmsWatts: 65,
+    impedance: '8Ω',
+    covH: 100,
+    covV: 80,
+    listPrice: 1180,
+    costPrice: 590,
+    desc: '5.25寸高保真书架/壁挂 · 人声自然细腻 · 书房/小会议室'
+  },
+  {
+    id: 'home-bar',
+    sku: 'AU-B60',
+    name: 'AURA B60 纤细壁挂音柱',
+    type: 'column',
+    sensitivity: 91,
+    maxSPL: 111,
+    nominalPower: 20,
+    rmsWatts: 100,
+    impedance: '8Ω',
+    covH: 120,
+    covV: 30,
+    listPrice: 2280,
+    costPrice: 1120,
+    desc: '极简超薄壁挂条形音柱 · 抑制玻璃墙回声 · 电视墙/视频会议利器'
+  },
+  {
+    id: 'home-t8',
+    sku: 'AU-T8',
+    name: 'AURA T8 影院级主扩音箱',
+    type: 'point',
+    sensitivity: 92,
+    maxSPL: 115,
+    nominalPower: 22,
+    rmsWatts: 150,
+    impedance: '8Ω',
+    covH: 90,
+    covV: 65,
+    listPrice: 2980,
+    costPrice: 1460,
+    desc: '8寸影院/客厅主箱 · 动态饱满 · 独立影音室与大客厅沉浸声场'
+  }
+];
+
+export const PERSONAL_AUX_CATALOG: AuxiliaryProduct[] = [
+  {
+    id: 'home-amp-2ch',
+    sku: 'AU-H2100',
+    category: 'amp',
+    name: '紧凑型流媒体合并功放',
+    spec: '2×100W @ 8Ω · 支持 HDMI eARC / AirPlay 2 / 蓝牙 5.3',
+    channels: 2,
+    wattsPerChannel: 100,
+    unit: '台',
+    listPrice: 2180,
+    costPrice: 1080
+  },
+  {
+    id: 'home-avr-5ch',
+    sku: 'AU-AVR51',
+    category: 'amp',
+    name: '5.1 多声道智能影院功放',
+    spec: '5×110W @ 8Ω · 杜比解码 / 自动房间声场校准 / 多分区输出',
+    channels: 5,
+    wattsPerChannel: 110,
+    unit: '台',
+    listPrice: 3980,
+    costPrice: 1950
+  },
+  {
+    id: 'home-sub-10',
+    sku: 'AU-SUB10',
+    category: 'dsp',
+    name: '10寸有源低频超低音炮',
+    spec: '200W RMS · 28Hz–180Hz · 补齐观影/音乐低频下潜与氛围',
+    unit: '只',
+    listPrice: 2480,
+    costPrice: 1220
+  },
+  {
+    id: 'office-mic-usb',
+    sku: 'AU-CONF1',
+    category: 'mic',
+    name: '全向智能视频会议拾音麦',
+    spec: '360° 5米拾音 · 内置 AI 降噪与 AEC 回声消除 · USB/蓝牙即插即用',
+    unit: '套',
+    listPrice: 1280,
+    costPrice: 620
+  },
+  {
+    id: 'home-cable-pack',
+    sku: 'AU-HCB01',
+    category: 'cable',
+    name: '高纯无氧铜音频线与极简支架辅材',
+    spec: '超柔编织音频线 + 隐藏壁挂/桌面减震支架',
+    unit: '套',
+    listPrice: 180,
+    costPrice: 80
+  }
+];
+
 export const MATERIAL_CATALOG: Record<'ceiling' | 'wall' | 'floor', MaterialOption[]> = {
   ceiling: [
     { id: 'mineral', name: '矿棉吸声板吊顶 (综合 α 0.45)', alpha: { 250: 0.32, 1000: 0.45, 4000: 0.50 } },
@@ -165,6 +303,7 @@ export const MATERIAL_CATALOG: Record<'ceiling' | 'wall' | 'floor', MaterialOpti
 
 export interface RoomTemplate extends RoomConfig {
   id: string;
+  domain: AppDomain;
   name: string;
   subtitle: string;
   defaultTargetSPL: number;
@@ -173,8 +312,10 @@ export interface RoomTemplate extends RoomConfig {
 }
 
 export const ROOM_TEMPLATES: RoomTemplate[] = [
+  // ===== 商业 / 工程 6 大高频场景 =====
   {
     id: 'hall',
+    domain: 'commercial',
     name: '政企报告厅',
     subtitle: '演讲汇报 · 领导发言 · 多功能扩声',
     L: 18, W: 12, H: 4.5, He: 1.2, seatingRakeDeg: 4, ambientNoiseDb: 42,
@@ -185,6 +326,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
   },
   {
     id: 'meeting',
+    domain: 'commercial',
     name: '高管会议室',
     subtitle: '视频会议 · 远程协作 · 语音高清晰',
     L: 10, W: 7, H: 3.2, He: 1.2, seatingRakeDeg: 0, ambientNoiseDb: 36,
@@ -195,6 +337,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
   },
   {
     id: 'classroom',
+    domain: 'commercial',
     name: '学校标准教室',
     subtitle: '日常授课 · 控混响 · 高清晰度 STI',
     L: 10, W: 7.5, H: 3.5, He: 1.2, seatingRakeDeg: 0, ambientNoiseDb: 48,
@@ -205,6 +348,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
   },
   {
     id: 'cinema',
+    domain: 'commercial',
     name: '影院/放映厅',
     subtitle: '12°大坡度 · 强吸声低混响 · 主扩声场',
     L: 16, W: 10, H: 5.0, He: 1.2, seatingRakeDeg: 12, ambientNoiseDb: 32,
@@ -215,6 +359,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
   },
   {
     id: 'theater',
+    domain: 'commercial',
     name: '演艺剧院/礼堂',
     subtitle: '10°阶梯看台 · 大纵深延时补声 · 高声压',
     L: 26, W: 18, H: 7.5, He: 1.2, seatingRakeDeg: 10, ambientNoiseDb: 36,
@@ -225,6 +370,7 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
   },
   {
     id: 'banquet',
+    domain: 'commercial',
     name: '酒店宴会厅',
     subtitle: '高声压演出 · 婚庆年会 · 柱体避障',
     L: 22, W: 14, H: 5.5, He: 1.2, seatingRakeDeg: 0, ambientNoiseDb: 52,
@@ -232,8 +378,68 @@ export const ROOM_TEMPLATES: RoomTemplate[] = [
     defaultTargetSPL: 90,
     defaultGbStandardId: 'show_1',
     defaultMaterials: { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' }
+  },
+  // ===== 个人 / 办公室 5 大高频场景 =====
+  {
+    id: 'living',
+    domain: 'personal',
+    name: '家庭客厅影音',
+    subtitle: '观影追剧 · 日常听歌 · 兼顾客厅颜值',
+    L: 5.5, W: 4.2, H: 2.7, He: 1.05, seatingRakeDeg: 0, ambientNoiseDb: 34,
+    ceilingType: 'flat', pillars: false, sceneType: 'living',
+    defaultTargetSPL: 78,
+    defaultGbStandardId: 'meeting_1',
+    defaultMaterials: { ceiling: 'gypsum', wall: 'gypsum', floor: 'wood' }
+  },
+  {
+    id: 'home_cinema',
+    domain: 'personal',
+    name: '独立家庭影音室',
+    subtitle: '沉浸观影 · 环绕包络 · 专业吸声降噪',
+    L: 6.2, W: 4.5, H: 2.8, He: 1.05, seatingRakeDeg: 4, ambientNoiseDb: 28,
+    ceilingType: 'flat', pillars: false, sceneType: 'home_cinema',
+    defaultTargetSPL: 82,
+    defaultGbStandardId: 'show_1',
+    defaultMaterials: { ceiling: 'mineral', wall: 'fabric', floor: 'carpet' }
+  },
+  {
+    id: 'study',
+    domain: 'personal',
+    name: '个人书房 / 监听',
+    subtitle: '近场听歌 · Hi-Fi 桌面 · 精准声像定位',
+    L: 4.0, W: 3.2, H: 2.6, He: 1.05, seatingRakeDeg: 0, ambientNoiseDb: 30,
+    ceilingType: 'flat', pillars: false, sceneType: 'study',
+    defaultTargetSPL: 75,
+    defaultGbStandardId: 'meeting_1',
+    defaultMaterials: { ceiling: 'gypsum', wall: 'wood_perf', floor: 'wood' }
+  },
+  {
+    id: 'small_office',
+    domain: 'personal',
+    name: '小型视频会议室',
+    subtitle: '6-12人洽谈 · 远程会议人声清晰不回声',
+    L: 6.0, W: 4.2, H: 2.7, He: 1.15, seatingRakeDeg: 0, ambientNoiseDb: 38,
+    ceilingType: 'flat', pillars: false, sceneType: 'small_office',
+    defaultTargetSPL: 78,
+    defaultGbStandardId: 'meeting_1',
+    defaultMaterials: { ceiling: 'mineral', wall: 'wood_perf', floor: 'carpet' }
+  },
+  {
+    id: 'open_office',
+    domain: 'personal',
+    name: '开放办公区',
+    subtitle: '轻柔背景音乐 · 隐形吸顶均匀覆盖不扰人',
+    L: 12.0, W: 8.0, H: 3.0, He: 1.15, seatingRakeDeg: 0, ambientNoiseDb: 48,
+    ceilingType: 'flat', pillars: false, sceneType: 'open_office',
+    defaultTargetSPL: 74,
+    defaultGbStandardId: 'meeting_2',
+    defaultMaterials: { ceiling: 'mineral', wall: 'glass', floor: 'carpet' }
   }
 ];
+
+export function getTemplatesByDomain(domain: AppDomain): RoomTemplate[] {
+  return ROOM_TEMPLATES.filter((t) => t.domain === domain);
+}
 
 export interface BrandCatalogPreset {
   shortLabel: string;

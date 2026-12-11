@@ -1,10 +1,54 @@
 export type SpeakerType = 'ceiling' | 'point' | 'column';
+export type AppDomain = 'personal' | 'commercial';
 export type FreqBand = '250' | '1000' | '4000' | 'A';
 export type OctaveBand7 = 125 | 250 | 500 | 1000 | 2000 | 4000 | 8000;
 export type CeilingType = 'flat' | 'baffle';
 export type CameraViewMode = '2d' | '3d' | 'section';
 export type TierKey = 'economy' | 'standard' | 'flagship';
 export type GbStandardId = 'meeting_1' | 'meeting_2' | 'multi_1' | 'show_1';
+
+export type GuidedUsageId =
+  | 'movie'
+  | 'music'
+  | 'video_call'
+  | 'bgm'
+  | 'party'
+  | 'speech'
+  | 'conference'
+  | 'teaching'
+  | 'performance'
+  | 'commercial_bgm';
+
+export type InstallPreference = 'any' | 'ceiling' | 'wall_column' | 'stand_main';
+export type BudgetLevel = 'entry' | 'balanced' | 'premium';
+export type GuidedPriority = 'clarity' | 'immersion' | 'minimal' | 'budget';
+
+export interface GuidedRequirementInput {
+  domain: AppDomain;
+  sceneId: string;
+  usages: GuidedUsageId[];
+  installPref: InstallPreference;
+  budgetLevel: BudgetLevel;
+  decorId: 'hard' | 'balanced' | 'acoustic';
+  priority: GuidedPriority;
+  room: RoomConfig;
+  targetSPL: number;
+}
+
+export interface RoomModePeak {
+  freqHz: number;
+  axis: 'L' | 'W' | 'H';
+  order: number;
+  label: string;
+  severity: 'high' | 'medium';
+}
+
+export interface RoomModalSummary {
+  schroederHz: number;
+  isSmallRoom: boolean;
+  peaks: RoomModePeak[];
+  advice: string;
+}
 
 export interface PolarDirectivityData {
   sourceFormat: 'CLF' | 'CSV' | 'CSV_HV';
@@ -121,6 +165,8 @@ export interface RoomConfig {
   ceilingType: CeilingType;
   pillars: boolean;
   sceneType?: string;
+  /** Product entry domain: personal/office vs commercial engineering */
+  domain?: AppDomain;
   /** Background ambient noise level in dBA (default 42 dBA for standard conference rooms) */
   ambientNoiseDb?: number;
   /** Audience tiered/raked floor slope angle in degrees (0 = flat, up to 15 deg) */
@@ -241,6 +287,12 @@ export interface TierProposal {
   coveragePct: number;
   sti: number;
   estimatedTotal: number;
+  /** AI-generated rationale tailored to user's guided requirement selections */
+  aiReason?: string;
+  /** Matched requirement tags highlighted on the proposal card */
+  matchTags?: string[];
+  /** True when this proposal is the top AI match for the user's selected priorities & budget */
+  recommended?: boolean;
 }
 
 export interface GhostPlan {

@@ -1,11 +1,13 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import { FileSpreadsheet, Share2, Wand2 } from 'lucide-react';
+import { Building2, FileSpreadsheet, Home, Share2, Wand2 } from 'lucide-react';
 import { formatCurrency } from '../engine/bomEngine';
-import type { BrandConfig, CameraViewMode } from '../types/acoustic';
+import type { AppDomain, BrandConfig, CameraViewMode } from '../types/acoustic';
 import { BrandMark } from './BrandMark';
 
 interface TopBarProps {
   brand: BrandConfig;
+  domain: AppDomain;
+  onDomainChange: (domain: AppDomain) => void;
   projectName: string;
   onProjectNameChange: (name: string) => void;
   viewMode: CameraViewMode;
@@ -19,6 +21,8 @@ interface TopBarProps {
 
 export function TopBar({
   brand,
+  domain,
+  onDomainChange,
   projectName,
   onProjectNameChange,
   viewMode,
@@ -80,14 +84,41 @@ export function TopBar({
           </div>
         </button>
 
-        <div className="h-4 w-px bg-white/12 hidden md:block" />
+        <div className="h-4 w-px bg-white/12 hidden sm:block" />
+
+        {/* Dual-Entry Mode Toggle: Personal/Office vs Commercial */}
+        <div className="flex items-center bg-[#0D1014] p-0.5 rounded-full border border-white/12 shrink-0">
+          {(
+            [
+              { id: 'personal' as const, label: '个人/办公', icon: Home },
+              { id: 'commercial' as const, label: '商业工程', icon: Building2 }
+            ]
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = domain === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onDomainChange(item.id)}
+                style={active ? { backgroundColor: `${accent}24`, color: accent } : undefined}
+                className={`px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap transition cursor-pointer ${
+                  active ? 'shadow-sm' : 'text-[#9CA3AF] hover:text-white'
+                }`}
+              >
+                <Icon className="w-3 h-3 shrink-0" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
         <input
           type="text"
           value={projectName}
           onChange={(e) => onProjectNameChange(e.target.value)}
           aria-label="项目名称"
-          className="hidden md:block bg-transparent hover:bg-white/5 focus:bg-[#0B0D0F] focus:outline-none border border-transparent focus:border-white/25 rounded-lg px-2 py-1 text-[13px] font-medium text-[#E5E7EB] focus:text-white w-44 lg:w-56 truncate transition"
+          className="hidden xl:block bg-transparent hover:bg-white/5 focus:bg-[#0B0D0F] focus:outline-none border border-transparent focus:border-white/25 rounded-lg px-2 py-1 text-[13px] font-medium text-[#E5E7EB] focus:text-white w-44 truncate transition"
         />
       </div>
 
@@ -134,7 +165,7 @@ export function TopBar({
           className="h-8 sm:h-9 px-3 sm:px-4 rounded-full text-black font-semibold text-xs sm:text-[13px] hover:brightness-110 transition flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer"
         >
           <Wand2 className="w-3.5 h-3.5 shrink-0" />
-          <span>快速配置</span>
+          <span>AI 选方案</span>
         </button>
 
         <button

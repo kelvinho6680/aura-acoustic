@@ -1,15 +1,19 @@
-import { MATERIAL_CATALOG } from '../data/catalog';
+import { isPersonalRoom, MATERIAL_CATALOG } from '../data/catalog';
 import type {
   AcousticMetrics,
   ClientVerdict,
   DiagnosticItem,
   FreqBand,
   GhostPlan,
+  GuidedRequirementInput,
+  GuidedUsageId,
   MaterialSelection,
   OctaveBand7,
   PillarCoord,
   PlacedSpeaker,
   RoomConfig,
+  RoomModalSummary,
+  RoomModePeak,
   SpeakerModel,
   TierProposal,
   ZoneMetric
@@ -1765,6 +1769,7 @@ export function generateMainPALayout(
   targetSPL: number,
   options?: {
     useColumns?: boolean;
+    preferCompactPoint?: boolean;
     forceFills?: boolean;
     addCeilingRear?: boolean;
     usePrecisionISM?: boolean;
@@ -1774,13 +1779,16 @@ export function generateMainPALayout(
   const { L, W, H } = room;
   const mainModel = options?.useColumns
     ? findModelByType(catalog, 'column', true)
-    : findModelByType(catalog, 'point', true);
+    : findModelByType(catalog, 'point', !options?.preferCompactPoint);
   const fillModel = findModelByType(catalog, 'point', false);
   const ceilModel = findModelByType(catalog, 'ceiling', false);
 
-  const mountY = Math.min(H - 0.55, Math.max(2.4, H * 0.78));
-  const frontX = -L / 2 + 0.75;
-  const sideZ = W * 0.34;
+  const isCompactRoom = L <= 7.5 || H <= 3.1;
+  const mountY = isCompactRoom
+    ? Math.min(H - 0.32, Math.max(room.He + 0.35, H * 0.62))
+    : Math.min(H - 0.55, Math.max(2.4, H * 0.78));
+  const frontX = Number((-L / 2 + Math.min(0.75, L * 0.12)).toFixed(2));
+  const sideZ = W * (isCompactRoom ? 0.32 : 0.34);
 
   const list: PlacedSpeaker[] = [
     { id: nextSpeakerId('pa'), modelId: mainModel.id, x: frontX, y: Number(mountY.toFixed(2)), z: Number((-sideZ).toFixed(2)), pan: -10, tilt: -15, gain: 0 },
@@ -2004,6 +2012,323 @@ export function generateThreeTierProposals(
       '多分区延时补声 + 精准波束控向，后排及边角听感零死角',
       flagSpeakers
     )
+  ];
+}
+
+export function computeRoomModes(room: RoomConfig, rt60Mid: number): RoomModalSummary {
+  const { L, W, H } = room;
+  const V = Math.max(8, L * W * H);
+  const schroederHz = Math.round(2000 * Math.sqrt(Math.max(0.18, rt60Mid) / V));
+  const isSmallRoom = L * W <= 65 || isPersonalRoom(room);
+  const c = 343;
+
+  const rawPeaks: RoomModePeak[] = [];
+  const axes: Array<{ axis: 'L' | 'W' | 'H'; dim: number; cn: string }> = [
+    { axis: 'L', dim: L, cn: '长轴' },
+    { axis: 'W', dim: W, cn: '宽轴' },
+    { axis: 'H', dim: H, cn: '层高' }
+  ];
+
+  axes.forEach(({ axis, dim, cn }) => {
+    for (let order = 1; order <= 2; order++) {
+      const freqHz = Math.round((c * order) / (2 * Math.max(1.5, dim)));
+      if (freqHz >= 25 && freqHz <= Math.max(220, schroederHz)) {
+        rawPeaks.push({
+          freqHz,
+          axis,
+          order,
+          label: `${cn} ${order}阶`,
+          severity: order === 1 ? 'high' : 'medium'
+        });
+      }
+    }
+  });
+
+  rawPeaks.sort((a, b) => a.freqHz - b.freqHz);
+  const peaks = rawPeaks.slice(0, 5);
+
+  let advice = '大空间声场以中高频直达与扩散混响为主，常规主扩/补声即可良好控制。';
+  if (isSmallRoom) {
+    const firstL = Math.round(c / (2 * Math.max(1.5, L)));
+    const firstW = Math.round(c / (2 * Math.max(1.5, W)));
+    const ratioClose = Math.abs(L - W) / Math.max(L, W) < 0.12 || Math.abs(W - H) / Math.max(W, H) < 0.12;
+    advice = ratioClose
+      ? `房间长宽或宽高接近，${firstL}Hz / ${firstW}Hz 低频驻波易叠加轰鸣；建议沙发离后墙 ≥ 0.6m，并优先选用带自动房间校准的功放或墙角低频陷阱。`
+      : `施罗德频率约 ${schroederHz}Hz，主要低频驻波在 ${firstL}Hz（长轴）与 ${firstW}Hz（宽轴）；建议主听位避开房间正中与贴墙位置，低音炮放前墙 1/4 宽度处。`;
+  }
+
+  return { schroederHz, isSmallRoom, peaks, advice };
+}
+
+const USAGE_LABELS: Record<GuidedUsageId, string> = {
+  movie: '沉浸观影',
+  music: '高保真听歌',
+  video_call: '远程视频会议',
+  bgm: '轻柔背景音乐',
+  party: '聚会/K歌娱乐',
+  speech: '领导演讲报告',
+  conference: '视频会议协作',
+  teaching: '教学授课',
+  performance: '演艺/影院扩声',
+  commercial_bgm: '商业背景广播'
+};
+
+export function generateGuidedProposals(
+  req: GuidedRequirementInput,
+  materials: MaterialSelection,
+  catalog: SpeakerModel[],
+  freq: FreqBand,
+  estimateTotalFn: (speakers: PlacedSpeaker[]) => number,
+  usePrecisionISM = true
+): TierProposal[] {
+  const { domain, sceneId, usages, installPref, budgetLevel, priority, room, targetSPL } = req;
+  const hasUsage = (u: GuidedUsageId) => usages.includes(u);
+  const usageNames = usages.map((u) => USAGE_LABELS[u]).filter(Boolean);
+  const usageSummary = usageNames.length > 0 ? usageNames.slice(0, 2).join(' + ') : domain === 'personal' ? '日常影音/办公' : '综合扩声';
+
+  const makePersonalSurround = (useBigMain: boolean): PlacedSpeaker[] => {
+    const base = generateMainPALayout(room, catalog, freq, targetSPL, {
+      useColumns: false,
+      preferCompactPoint: !useBigMain,
+      forceFills: false,
+      usePrecisionISM,
+      materials
+    }).speakers;
+    const surrModel = findModelByType(catalog, 'point', false);
+    const rearX = Number((room.L * 0.34).toFixed(2));
+    const rearY = Number(Math.min(room.H - 0.35, Math.max(room.He + 0.45, room.H * 0.6)).toFixed(2));
+    const rearZ = Number((room.W * 0.43).toFixed(2));
+    const full: PlacedSpeaker[] = [
+      ...base,
+      { id: nextSpeakerId('sur'), modelId: surrModel.id, x: rearX, y: rearY, z: -rearZ, pan: -130, tilt: -14, gain: -2.0 },
+      { id: nextSpeakerId('sur'), modelId: surrModel.id, x: rearX, y: rearY, z: rearZ, pan: 130, tilt: -14, gain: -2.0 }
+    ];
+    return autoAlignSpeakerDelays(full, 4);
+  };
+
+  let econSpeakers: PlacedSpeaker[];
+  let stdSpeakers: PlacedSpeaker[];
+  let flagSpeakers: PlacedSpeaker[];
+  let econMeta: { label: string; badge: string; summary: string; tags: string[]; reason: string };
+  let stdMeta: { label: string; badge: string; summary: string; tags: string[]; reason: string };
+  let flagMeta: { label: string; badge: string; summary: string; tags: string[]; reason: string };
+
+  if (domain === 'personal') {
+    const isOffice = sceneId === 'small_office' || sceneId === 'open_office';
+    const wantsHidden = installPref === 'ceiling' || priority === 'minimal' || sceneId === 'open_office' || hasUsage('bgm');
+    const wantsBar = installPref === 'wall_column' || hasUsage('video_call') || req.decorId === 'hard';
+    const wantsImmersion = hasUsage('movie') || hasUsage('party') || sceneId === 'home_cinema' || priority === 'immersion';
+
+    // Tier 1: Entry / Cleanest install
+    if (installPref === 'ceiling' || sceneId === 'open_office') {
+      econSpeakers = generateCeilingPlan(room, catalog, freq, targetSPL, 'A', usePrecisionISM, materials).speakers;
+      econMeta = {
+        label: '隐形吸顶轻享版',
+        badge: '不占空间',
+        summary: '超薄无边框吸顶阵列，完全融入吊顶视觉，零地面占位',
+        tags: ['隐形美观', '预算友好'],
+        reason: `针对你关注的「${usageSummary}」，吸顶布置不占用墙面与桌面空间，满足日常均匀轻响度需求。`
+      };
+    } else {
+      econSpeakers = generateMainPALayout(room, catalog, freq, targetSPL, {
+        useColumns: false,
+        preferCompactPoint: true,
+        forceFills: false,
+        usePrecisionISM,
+        materials
+      }).speakers;
+      econMeta = {
+        label: isOffice ? '桌面/壁挂精简版' : '2.0/2.1 书架入门版',
+        badge: '高性价比',
+        summary: '一对紧凑高保真书架/壁挂主箱 + 流媒体功放，安装零门槛',
+        tags: ['即装即用', '预算友好'],
+        reason: `适合 ${Math.round(room.L * room.W)}㎡ 空间快速落地「${usageSummary}」，免破坏吊顶，预算控制最优。`
+      };
+    }
+
+    // Tier 2: Balanced AI Match
+    if (wantsHidden && installPref === 'ceiling') {
+      stdSpeakers = generateCeilingPlan(room, catalog, freq, targetSPL, 'B', usePrecisionISM, materials).speakers;
+      stdMeta = {
+        label: '加密吸顶均衡版',
+        badge: '隐形首选',
+        summary: '高密度同轴吸顶分布，全屋声压落差极小，走动无死角',
+        tags: ['全屋均匀', '极简隐形'],
+        reason: `精准匹配你「吸顶隐藏」的安装偏好，加密布点后全屋任意位置响度与清晰度高度一致。`
+      };
+    } else if (wantsBar && !wantsImmersion) {
+      stdSpeakers = generateMainPALayout(room, catalog, freq, targetSPL, {
+        useColumns: true,
+        forceFills: false,
+        usePrecisionISM,
+        materials
+      }).speakers;
+      stdMeta = {
+        label: isOffice ? '高清语音壁挂音柱版' : '极简客厅声学音柱版',
+        badge: '人声利器',
+        summary: '超薄壁挂条形音柱垂直控向，大幅削弱玻璃/硬墙回声干扰',
+        tags: ['抑制回声', '超薄贴墙'],
+        reason: `针对「${usageSummary}」与房间装修条件，垂直窄波束控向将声能精准聚焦在听音区，人声干净通透。`
+      };
+    } else if (wantsImmersion && sceneId !== 'study' && !isOffice) {
+      stdSpeakers = makePersonalSurround(false);
+      stdMeta = {
+        label: '沉浸环绕均衡版',
+        badge: '观影推荐',
+        summary: '前置高保真主箱 + 后场环绕补声 + 有源低音炮，立体包围感出众',
+        tags: ['立体环绕', '含低音炮'],
+        reason: `围绕你选择的「${usageSummary}」，前置+后环绕配合自动 Haas 延时校准，在客厅/影音室还原影院临场感。`
+      };
+    } else {
+      stdSpeakers = generateMainPALayout(room, catalog, freq, targetSPL, {
+        useColumns: isOffice || wantsBar,
+        preferCompactPoint: false,
+        forceFills: false,
+        usePrecisionISM,
+        materials
+      }).speakers;
+      stdMeta = {
+        label: sceneId === 'study' ? 'Hi-Fi 近场监听版' : '主扩均衡推荐版',
+        badge: '综合优选',
+        summary: '精准匹配房间比例与目标声压，兼顾听感动态、清晰度与预算',
+        tags: ['精准声像', '均衡全能'],
+        reason: `按 ${room.L}×${room.W}m 空间与「${usageSummary}」自动优化倾角与增益，清晰度与音乐质感兼得。`
+      };
+    }
+
+    // Tier 3: Flagship Immersion / Zero Dead-Zone
+    if (sceneId === 'open_office' || installPref === 'ceiling') {
+      flagSpeakers = generateMainPALayout(room, catalog, freq, targetSPL, {
+        useColumns: true,
+        forceFills: false,
+        addCeilingRear: true,
+        usePrecisionISM,
+        materials
+      }).speakers;
+      flagMeta = {
+        label: '旗舰分区全景版',
+        badge: '一步到位',
+        summary: '前场控向音柱 + 顶置全景/后场补声，高清晰与沉浸感双满配',
+        tags: ['全区零死角', '高动态'],
+        reason: `前场定向覆盖结合顶置均匀补声，无论是「${usageSummary}」还是多人同时听音都无声压衰减。`
+      };
+    } else {
+      flagSpeakers = makePersonalSurround(true);
+      flagMeta = {
+        label: isOffice ? '旗舰智能会议全覆盖版' : '旗舰影院全景沉浸版',
+        badge: '发烧旗舰',
+        summary: '大动态主箱 + 后环绕/延时补声 + 5.1智能校准功放，一步到位',
+        tags: ['影院级动态', '自动校准'],
+        reason: `升级大口径主扩与四点环绕布局，配合自动延时校准与低频下潜，彻底释放「${usageSummary}」的声场层次。`
+      };
+    }
+  } else {
+    // Commercial engineering guided proposals
+    const isSpeech = hasUsage('speech') || hasUsage('conference') || hasUsage('teaching') || sceneId === 'meeting' || sceneId === 'classroom';
+    const preferColumn = installPref === 'wall_column' || (isSpeech && (req.decorId === 'hard' || priority === 'clarity'));
+    const preferCeiling = installPref === 'ceiling' || hasUsage('commercial_bgm');
+
+    econSpeakers =
+      preferCeiling || room.L <= 12
+        ? generateCeilingPlan(room, catalog, freq, targetSPL, 'A', usePrecisionISM, materials).speakers
+        : generateMainPALayout(room, catalog, freq, targetSPL, {
+            useColumns: false,
+            forceFills: false,
+            usePrecisionISM,
+            materials
+          }).speakers;
+
+    stdSpeakers = preferCeiling
+      ? generateCeilingPlan(room, catalog, freq, targetSPL, 'B', usePrecisionISM, materials).speakers
+      : preferColumn
+        ? generateMainPALayout(room, catalog, freq, targetSPL, {
+            useColumns: true,
+            forceFills: room.L > 14,
+            usePrecisionISM,
+            materials
+          }).speakers
+        : generateMainPALayout(room, catalog, freq, targetSPL, {
+            useColumns: false,
+            forceFills: room.L > 12 || priority === 'immersion',
+            usePrecisionISM,
+            materials
+          }).speakers;
+
+    flagSpeakers = preferColumn
+      ? generateMainPALayout(room, catalog, freq, targetSPL, {
+          useColumns: true,
+          forceFills: true,
+          addCeilingRear: true,
+          usePrecisionISM,
+          materials
+        }).speakers
+      : generateMainPALayout(room, catalog, freq, targetSPL, {
+          useColumns: false,
+          forceFills: true,
+          addCeilingRear: true,
+          usePrecisionISM,
+          materials
+        }).speakers;
+
+    econMeta = {
+      label: '经济实用版',
+      badge: '预算友好',
+      summary: preferCeiling || room.L <= 12 ? '精简吸顶均布阵列，施工简洁、成本可控' : '经典双主扩核心配置，满足基础响度与预算上限',
+      tags: ['快速施工', '控预算'],
+      reason: `满足「${usageSummary}」基础扩声要求，设备精简、布线施工周期最短。`
+    };
+    stdMeta = {
+      label: '标准推荐版',
+      badge: '中标首选',
+      summary: preferColumn
+        ? '线阵音柱垂直控向 + 分区补声，高混响环境清晰度出众'
+        : '主扩 + 延时补声均衡覆盖，国标验收与采购预算最优解',
+      tags: ['均衡达标', preferColumn ? '强抑混响' : '延时对齐'],
+      reason: `面向「${usageSummary}」与 ${Math.round(room.L * room.W)}㎡ 场地精准优化，兼顾 GB/T 28049 指标与造价竞争力。`
+    };
+    flagMeta = {
+      label: '旗舰高均匀版',
+      badge: '降维打击',
+      summary: '主扩 + 侧后延时补声 + 顶置补声全维度覆盖，边角听感零死角',
+      tags: ['全厅高均匀', '零死角'],
+      reason: `为「${usageSummary}」打造标杆级声场，前后排声压差极小、语言清晰度与声压余量全面领先。`
+    };
+  }
+
+  const recommendedTier: 'economy' | 'standard' | 'flagship' =
+    budgetLevel === 'entry' || priority === 'budget'
+      ? 'economy'
+      : budgetLevel === 'premium' || priority === 'immersion'
+        ? 'flagship'
+        : 'standard';
+
+  const buildTier = (
+    tier: 'economy' | 'standard' | 'flagship',
+    meta: { label: string; badge: string; summary: string; tags: string[]; reason: string },
+    speakers: PlacedSpeaker[]
+  ): TierProposal => {
+    const m = simulateAcousticState(room, materials, speakers, catalog, freq, targetSPL, usePrecisionISM);
+    return {
+      tier,
+      label: meta.label,
+      badge: tier === recommendedTier ? 'AI 最佳匹配' : meta.badge,
+      summary: meta.summary,
+      speakers,
+      avgSPL: m.avgSPL,
+      uniformity: m.uniformity,
+      coveragePct: m.coveragePct,
+      sti: m.sti,
+      estimatedTotal: estimateTotalFn(speakers),
+      aiReason: meta.reason,
+      matchTags: meta.tags,
+      recommended: tier === recommendedTier
+    };
+  };
+
+  return [
+    buildTier('economy', econMeta, econSpeakers),
+    buildTier('standard', stdMeta, stdSpeakers),
+    buildTier('flagship', flagMeta, flagSpeakers)
   ];
 }
 

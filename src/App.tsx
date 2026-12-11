@@ -4,7 +4,14 @@ import { LeftWorkbench } from './components/LeftWorkbench';
 import { RightTelemetry } from './components/RightTelemetry';
 import { TopBar } from './components/TopBar';
 import { WaveDemoToolbar } from './components/WaveDemoToolbar';
-import { DEFAULT_SPEAKER_CATALOG, OEM_BRAND_PRESETS, ROOM_TEMPLATES } from './data/catalog';
+import { EntryPortalModal } from './components/EntryPortalModal';
+import {
+  DEFAULT_SPEAKER_CATALOG,
+  getTemplatesByDomain,
+  OEM_BRAND_PRESETS,
+  PERSONAL_SPEAKER_CATALOG,
+  ROOM_TEMPLATES
+} from './data/catalog';
 import { playAcousticImpulse } from './engine/acousticAudio';
 import {
   autoAlignSpeakerDelays,
@@ -59,6 +66,7 @@ import {
   type PinnedProbeInfo
 } from './scene/AcousticViewport3D';
 import type {
+  AppDomain,
   BenchmarkPoint,
   BomPricingConfig,
   BrandConfig,
@@ -77,6 +85,18 @@ import type {
 
 const STORAGE_BRAND_KEY = 'aura_oem_brand_v1';
 const STORAGE_CATALOG_KEY = 'aura_oem_catalog_v1';
+const STORAGE_DOMAIN_KEY = 'aura_domain_v1';
+const SESSION_ENTRY_KEY = 'aura_entry_seen_v1';
+
+function loadStoredDomain(): AppDomain {
+  try {
+    const raw = localStorage.getItem(STORAGE_DOMAIN_KEY);
+    if (raw === 'personal' || raw === 'commercial') return raw;
+  } catch {
+    // ignore
+  }
+  return 'commercial';
+}
 
 function loadStoredBrand(): BrandConfig {
   try {
@@ -232,25 +252,56 @@ export default function App() {
 function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: SharePayload) => void }) {
   const [brand, setBrand] = useState<BrandConfig>(loadStoredBrand);
   const [catalog, setCatalog] = useState<SpeakerModel[]>(loadStoredCatalog);
+  const [domain, setDomain] = useState<AppDomain>(loadStoredDomain);
+  const [entryPortalOpen, setEntryPortalOpen] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(SESSION_ENTRY_KEY) !== '1';
+    } catch {
+      return true;
+    }
+  });
+  const activeCatalog = useMemo(
+    () => (domain === 'personal' ? PERSONAL_SPEAKER_CATALOG : catalog),
+    [domain, catalog]
+  );
 
-  const [projectName, setProjectName] = useState<string>('政企多功能报告厅_3D声场方案');
-  const [room, setRoom] = useState<RoomConfig>({
-    L: 18,
-    W: 12,
-    H: 4.5,
-    He: 1.2,
-    ceilingType: 'flat',
-    pillars: false,
-    sceneType: 'hall'
-  });
-  const [materials, setMaterials] = useState<MaterialSelection>({
-    ceiling: 'mineral',
-    wall: 'wood_perf',
-    floor: 'carpet'
-  });
+  const initialBootstrap = useMemo(() => {
+    const d = loadStoredDomain();
+    const tpl = getTemplatesByDomain(d)[0];
+    const cat = d === 'personal' ? PERSONAL_SPEAKER_CATALOG : loadStoredCatalog();
+    const r: RoomConfig = {
+      L: tpl.L,
+      W: tpl.W,
+      H: tpl.H,
+      He: tpl.He,
+      seatingRakeDeg: tpl.seatingRakeDeg ?? 0,
+      ambientNoiseDb: tpl.ambientNoiseDb,
+      ceilingType: tpl.ceilingType,
+      pillars: tpl.pillars,
+      sceneType: tpl.id,
+      domain: d
+    };
+    return {
+      tpl,
+      room: r,
+      materials: tpl.defaultMaterials,
+      targetSPL: tpl.defaultTargetSPL,
+      gbStandardId: tpl.defaultGbStandardId ?? ('multi_1' as GbStandardId),
+      projectName: `${tpl.name}_3D声场方案`,
+      speakers: generateMainPALayout(r, cat, '1000', tpl.defaultTargetSPL, {
+        preferCompactPoint: d === 'personal',
+        usePrecisionISM: true,
+        materials: tpl.defaultMaterials
+      }).speakers
+    };
+  }, []);
+
+  const [projectName, setProjectName] = useState<string>(initialBootstrap.projectName);
+  const [room, setRoom] = useState<RoomConfig>(initialBootstrap.room);
+  const [materials, setMaterials] = useState<MaterialSelection>(initialBootstrap.materials);
   const [freq, setFreq] = useState<FreqBand>('1000');
-  const [targetSPL, setTargetSPL] = useState<number>(86);
-  const [gbStandardId, setGbStandardId] = useState<GbStandardId>('meeting_1');
+  const [targetSPL, setTargetSPL] = useState<number>(initialBootstrap.targetSPL);
+  const [gbStandardId, setGbStandardId] = useState<GbStandardId>(initialBootstrap.gbStandardId);
   const [usePrecisionISM, setUsePrecisionISM] = useState<boolean>(true);
   const [coherentPhase, setCoherentPhase] = useState<boolean>(false);
   const [heatOpacity, setHeatOpacity] = useState<number>(0.84);
@@ -269,19 +320,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   const [impulseInfo, setImpulseInfo] = useState<ImpulseTelemetry>({ active: false, timeMs: 0, radiusM: 0 });
   const [pinnedProbe, setPinnedProbe] = useState<PinnedProbeInfo | null>(null);
 
-  const [speakers, setSpeakers] = useState<PlacedSpeaker[]>(
-    () =>
-      generateMainPALayout(
-        { L: 18, W: 12, H: 4.5, He: 1.2, ceilingType: 'flat', pillars: false, sceneType: 'hall' },
-        loadStoredCatalog(),
-        '1000',
-        86,
-        {
-          usePrecisionISM: true,
-          materials: { ceiling: 'mineral', wall: 'wood_perf', floor: 'carpet' }
-        }
-      ).speakers
-  );
+  const [speakers, setSpeakers] = useState<PlacedSpeaker[]>(initialBootstrap.speakers);
   const [selectedSpeakerId, setSelectedSpeakerId] = useState<string | null>(null);
 
   // Ghost A/B comparison state
@@ -363,8 +402,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
 
   // Acoustic Physics Simulation (7-band IEC STI + directional ISM + diffuse field + optional coherent phase)
   const metrics = useMemo(
-    () => simulateAcousticState(room, materials, activeSpeakers, catalog, freq, targetSPL, usePrecisionISM, coherentPhase),
-    [room, materials, activeSpeakers, catalog, freq, targetSPL, usePrecisionISM, coherentPhase]
+    () => simulateAcousticState(room, materials, activeSpeakers, activeCatalog, freq, targetSPL, usePrecisionISM, coherentPhase),
+    [room, materials, activeSpeakers, activeCatalog, freq, targetSPL, usePrecisionISM, coherentPhase]
   );
 
   // GB/T 28049-2011 Compliance Verification Report
@@ -374,7 +413,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         gbStandardId,
         room,
         activeSpeakers,
-        catalog,
+        activeCatalog,
         metrics,
         targetSPL,
         usePrecisionISM,
@@ -382,7 +421,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         freq,
         coherentPhase
       ),
-    [gbStandardId, room, activeSpeakers, catalog, metrics, targetSPL, usePrecisionISM, materials, freq, coherentPhase]
+    [gbStandardId, room, activeSpeakers, activeCatalog, metrics, targetSPL, usePrecisionISM, materials, freq, coherentPhase]
   );
 
   // Real-measurement / EASE 5 benchmark summary (only populated when user enters genuine readings)
@@ -393,18 +432,18 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         room,
         materials,
         activeSpeakers,
-        catalog,
+        activeCatalog,
         freq,
         usePrecisionISM,
         coherentPhase
       ),
-    [benchmarkPoints, room, materials, activeSpeakers, catalog, freq, usePrecisionISM, coherentPhase]
+    [benchmarkPoints, room, materials, activeSpeakers, activeCatalog, freq, usePrecisionISM, coherentPhase]
   );
 
   // Auto-BOM & Quoting Engine
   const bom = useMemo(
-    () => calculateBom(activeSpeakers, catalog, room, pricing, brand.brandName),
-    [activeSpeakers, catalog, room, pricing, brand.brandName]
+    () => calculateBom(activeSpeakers, activeCatalog, room, pricing, brand.brandName),
+    [activeSpeakers, activeCatalog, room, pricing, brand.brandName]
   );
 
   // Diagnostics list
@@ -471,7 +510,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       room,
       materials,
       speakers: activeSpeakers,
-      catalog,
+      catalog: activeCatalog,
       selectedSpeakerId,
       ghostMode,
       showCones,
@@ -498,7 +537,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     room,
     materials,
     activeSpeakers,
-    catalog,
+    activeCatalog,
     selectedSpeakerId,
     ghostMode,
     showCones,
@@ -542,22 +581,22 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   };
 
   const handleEnterGhostAB = useCallback(() => {
-    const rawA = generateCeilingPlan(room, catalog, freq, targetSPL, 'A', usePrecisionISM, materials);
-    const rawB = generateCeilingPlan(room, catalog, freq, targetSPL, 'B', usePrecisionISM, materials);
+    const rawA = generateCeilingPlan(room, activeCatalog, freq, targetSPL, 'A', usePrecisionISM, materials);
+    const rawB = generateCeilingPlan(room, activeCatalog, freq, targetSPL, 'B', usePrecisionISM, materials);
     const planA: GhostPlan = {
       ...rawA,
-      estimatedTotal: calculateBom(rawA.speakers, catalog, room, pricing, brand.brandName).grandTotal
+      estimatedTotal: calculateBom(rawA.speakers, activeCatalog, room, pricing, brand.brandName).grandTotal
     };
     const planB: GhostPlan = {
       ...rawB,
-      estimatedTotal: calculateBom(rawB.speakers, catalog, room, pricing, brand.brandName).grandTotal
+      estimatedTotal: calculateBom(rawB.speakers, activeCatalog, room, pricing, brand.brandName).grandTotal
     };
     setGhostPlans({ A: planA, B: planB });
     setActiveGhostPlan('A');
     setSelectedSpeakerId(null);
     setGhostMode(true);
     showToast('已生成 AI 吸顶 A/B 幽灵态对比方案，含全套预算差异');
-  }, [room, catalog, freq, targetSPL, usePrecisionISM, materials, pricing, brand.brandName, showToast]);
+  }, [room, activeCatalog, freq, targetSPL, usePrecisionISM, materials, pricing, brand.brandName, showToast]);
 
   const handleApplyGhostPlan = () => {
     const plan = ghostPlans[activeGhostPlan];
@@ -569,9 +608,16 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   };
 
   const handleRunMainPA = useCallback(
-    (targetRoom: RoomConfig = room, targetMaterials: MaterialSelection = materials, nextTargetSPL: number = targetSPL) => {
+    (
+      targetRoom: RoomConfig = room,
+      targetMaterials: MaterialSelection = materials,
+      nextTargetSPL: number = targetSPL,
+      overrideCatalog?: SpeakerModel[]
+    ) => {
       setGhostMode(false);
-      const res = generateMainPALayout(targetRoom, catalog, freq, nextTargetSPL, {
+      const cat = overrideCatalog || activeCatalog;
+      const res = generateMainPALayout(targetRoom, cat, freq, nextTargetSPL, {
+        preferCompactPoint: targetRoom.domain === 'personal',
         usePrecisionISM,
         materials: targetMaterials
       });
@@ -580,12 +626,79 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       setPricing((p) => ({ ...p, overrides: {} }));
       showToast(`主扩自动对准完成：俯仰 ${res.bestTilt}° · 偏转 ±${res.bestPan}°`);
     },
-    [room, materials, catalog, freq, targetSPL, usePrecisionISM, showToast]
+    [room, materials, activeCatalog, freq, targetSPL, usePrecisionISM, showToast]
+  );
+
+  const handleSwitchDomain = useCallback(
+    (nextDomain: AppDomain, openWizardAfter = false) => {
+      try {
+        localStorage.setItem(STORAGE_DOMAIN_KEY, nextDomain);
+        sessionStorage.setItem(SESSION_ENTRY_KEY, '1');
+      } catch {
+        // ignore
+      }
+      setDomain(nextDomain);
+      setEntryPortalOpen(false);
+      const nextCat = nextDomain === 'personal' ? PERSONAL_SPEAKER_CATALOG : catalog;
+      const defaultTpl = getTemplatesByDomain(nextDomain)[0];
+      if (defaultTpl) {
+        const nextRoom: RoomConfig = {
+          L: defaultTpl.L,
+          W: defaultTpl.W,
+          H: defaultTpl.H,
+          He: defaultTpl.He,
+          seatingRakeDeg: defaultTpl.seatingRakeDeg ?? 0,
+          ambientNoiseDb: defaultTpl.ambientNoiseDb,
+          ceilingType: defaultTpl.ceilingType,
+          pillars: defaultTpl.pillars,
+          sceneType: defaultTpl.id,
+          domain: nextDomain
+        };
+        setRoom(nextRoom);
+        setMaterials(defaultTpl.defaultMaterials);
+        setTargetSPL(defaultTpl.defaultTargetSPL);
+        if (defaultTpl.defaultGbStandardId) {
+          setGbStandardId(defaultTpl.defaultGbStandardId);
+        }
+        setProjectName(`${defaultTpl.name}_3D声场方案`);
+        setGhostMode(false);
+        const layout = generateMainPALayout(nextRoom, nextCat, freq, defaultTpl.defaultTargetSPL, {
+          preferCompactPoint: nextDomain === 'personal',
+          usePrecisionISM,
+          materials: defaultTpl.defaultMaterials
+        });
+        setSpeakers(layout.speakers);
+        setSelectedSpeakerId(null);
+        setPricing((p) => ({ ...p, overrides: {} }));
+        vpRef.current?.clearPinnedProbe();
+        setViewMode('3d');
+        setTimeout(() => vpRef.current?.setCameraView('3d'), 40);
+      }
+      if (openWizardAfter) {
+        setWizardOpen(true);
+      } else {
+        showToast(
+          nextDomain === 'personal'
+            ? '已切换至「个人 / 办公室」模式（轻量设备库与家居/办公 3D 场景）'
+            : '已切换至「商业 / 工程」模式（专业扩声设备库与国标验收）'
+        );
+      }
+    },
+    [catalog, freq, usePrecisionISM, showToast]
   );
 
   const handleSelectTemplate = (tplId: string) => {
     const tpl = ROOM_TEMPLATES.find((t) => t.id === tplId);
     if (!tpl) return;
+    const nextCat = tpl.domain === 'personal' ? PERSONAL_SPEAKER_CATALOG : catalog;
+    if (tpl.domain !== domain) {
+      setDomain(tpl.domain);
+      try {
+        localStorage.setItem(STORAGE_DOMAIN_KEY, tpl.domain);
+      } catch {
+        // ignore
+      }
+    }
     const nextRoom: RoomConfig = {
       L: tpl.L,
       W: tpl.W,
@@ -595,7 +708,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       ambientNoiseDb: tpl.ambientNoiseDb,
       ceilingType: tpl.ceilingType,
       pillars: tpl.pillars,
-      sceneType: tpl.id
+      sceneType: tpl.id,
+      domain: tpl.domain
     };
     setRoom(nextRoom);
     setMaterials(tpl.defaultMaterials);
@@ -605,14 +719,14 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     }
     setProjectName(`${tpl.name}_3D声场方案`);
     vpRef.current?.clearPinnedProbe();
-    handleRunMainPA(nextRoom, tpl.defaultMaterials, tpl.defaultTargetSPL);
+    handleRunMainPA(nextRoom, tpl.defaultMaterials, tpl.defaultTargetSPL, nextCat);
     setViewMode('3d');
     setTimeout(() => vpRef.current?.setCameraView('3d'), 40);
   };
 
   const handleAddSpeaker = (modelId: string) => {
     setGhostMode(false);
-    const model = catalog.find((m) => m.id === modelId) || catalog[0];
+    const model = activeCatalog.find((m) => m.id === modelId) || activeCatalog[0];
     if (!model) return;
     const newSp: PlacedSpeaker = {
       id: nextSpeakerId('sp'),
@@ -631,7 +745,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
 
   const handleApplyDiagnosticFix = (diag: DiagnosticItem) => {
     if (diag.type === 'blind') {
-      const fillModel = catalog.find((m) => m.type === 'point' && m.rmsWatts <= 250) || catalog[catalog.length - 1] || catalog[0];
+      const fillModel = activeCatalog.find((m) => m.type === 'point' && m.rmsWatts <= 250) || activeCatalog[activeCatalog.length - 1] || activeCatalog[0];
       setSpeakers((prev) => [
         ...prev,
         {
@@ -663,9 +777,9 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
     if (dimMatch) {
       const nextRoom: RoomConfig = {
         ...room,
-        L: Math.max(6, Math.min(32, parseFloat(dimMatch[1]))),
-        W: Math.max(5, Math.min(24, parseFloat(dimMatch[2]))),
-        H: dimMatch[3] ? Math.max(2.8, Math.min(9, parseFloat(dimMatch[3]))) : room.H
+        L: Math.max(3, Math.min(32, parseFloat(dimMatch[1]))),
+        W: Math.max(2.5, Math.min(24, parseFloat(dimMatch[2]))),
+        H: dimMatch[3] ? Math.max(2.3, Math.min(9, parseFloat(dimMatch[3]))) : room.H
       };
       setRoom(nextRoom);
       handleRunMainPA(nextRoom);
@@ -757,7 +871,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
   };
 
   const selectedSpeaker = speakers.find((s) => s.id === selectedSpeakerId) || null;
-  const selectedModel = selectedSpeaker ? catalog.find((m) => m.id === selectedSpeaker.modelId) || catalog[0] : null;
+  const selectedModel = selectedSpeaker ? activeCatalog.find((m) => m.id === selectedSpeaker.modelId) || activeCatalog[0] : null;
   const isStiHeatmap = heatmapStyle === 'sti';
   const scaleMinSPL = heatmapStyle === 'absolute' ? 70 : targetSPL - 10;
   const scaleMaxSPL = heatmapStyle === 'absolute' ? 102 : targetSPL + 8;
@@ -849,6 +963,8 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       {/* 1. Top Branded Action Bar (First-principles streamlined header) */}
       <TopBar
         brand={brand}
+        domain={domain}
+        onDomainChange={(d) => handleSwitchDomain(d, false)}
         projectName={projectName}
         onProjectNameChange={setProjectName}
         viewMode={viewMode}
@@ -863,10 +979,12 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
       {/* 2. Left Tool Rail & Collapsible Drawer */}
       <LeftWorkbench
         brand={brand}
+        domain={domain}
+        onDomainChange={(d) => handleSwitchDomain(d, false)}
         room={room}
         materials={materials}
         metrics={metrics}
-        catalog={catalog}
+        catalog={activeCatalog}
         targetSPL={targetSPL}
         heatOpacity={heatOpacity}
         showContourGrid={showContourGrid}
@@ -963,7 +1081,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         usePrecisionISM={usePrecisionISM}
         coherentPhase={coherentPhase}
         activeSpeakers={activeSpeakers}
-        catalog={catalog}
+        catalog={activeCatalog}
         selectedSpeaker={selectedSpeaker}
         selectedModel={selectedModel}
         ghostMode={ghostMode}
@@ -1022,14 +1140,31 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
         onTriggerMainPA={() => handleRunMainPA()}
       />
 
+      {/* First-Visit Dual-Entry Portal (Personal/Office vs Commercial) */}
+      <EntryPortalModal
+        open={entryPortalOpen}
+        currentDomain={domain}
+        brand={brand}
+        onClose={() => {
+          try {
+            sessionStorage.setItem(SESSION_ENTRY_KEY, '1');
+          } catch {
+            // ignore
+          }
+          setEntryPortalOpen(false);
+        }}
+        onChooseDomain={(nextDomain, openWizard) => handleSwitchDomain(nextDomain, openWizard)}
+      />
+
       {/* ==================== LAZY-LOADED FLAGSHIP MODALS ==================== */}
       <Suspense fallback={<ModalLoadingFallback />}>
         {wizardOpen && (
           <SalesWizardModal
             open={wizardOpen}
             onClose={() => setWizardOpen(false)}
+            domain={domain}
             brand={brand}
-            catalog={catalog}
+            commercialCatalog={catalog}
             initialProjectName={projectName}
             initialClientName={pricing.clientName}
             initialRoom={room}
@@ -1039,6 +1174,14 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
             usePrecisionISM={usePrecisionISM}
             onApplyProposal={(p) => {
               setGhostMode(false);
+              if (p.domain !== domain) {
+                setDomain(p.domain);
+                try {
+                  localStorage.setItem(STORAGE_DOMAIN_KEY, p.domain);
+                } catch {
+                  // ignore
+                }
+              }
               setProjectName(p.projectName);
               setPricing((prev) => ({ ...prev, clientName: p.clientName, overrides: {} }));
               setRoom(p.room);
@@ -1046,7 +1189,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
               setTargetSPL(p.targetSPL);
               setSpeakers(p.speakers);
               setSelectedSpeakerId(null);
-              showToast(`已生成「${p.tierLabel}」（共 ${p.speakers.length} 只音箱），全套配单与 3D 热力图已就绪`);
+              showToast(`已生成「${p.tierLabel}」（共 ${p.speakers.length} 只音箱），全套清单与 3D 热力图已就绪`);
               setTimeout(() => {
                 vpRef.current?.setCameraView('3d');
                 if (p.openAfter === 'bom') {
@@ -1108,7 +1251,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
             freq={freq}
             targetSPL={targetSPL}
             speakers={activeSpeakers}
-            catalog={catalog}
+            catalog={activeCatalog}
             metrics={metrics}
             gbStandardId={gbStandardId}
             usePrecisionISM={usePrecisionISM}
@@ -1147,7 +1290,7 @@ function WorkbenchApp({ onEnterStandaloneH5 }: { onEnterStandaloneH5: (payload: 
             room={room}
             materials={materials}
             speakers={activeSpeakers}
-            catalog={catalog}
+            catalog={activeCatalog}
             freq={freq}
             targetSPL={targetSPL}
             usePrecisionISM={usePrecisionISM}

@@ -26,6 +26,7 @@ import {
 import { useState } from 'react';
 import { GB_STANDARDS } from '../engine/gbStandards';
 import { formatCurrency } from '../engine/bomEngine';
+import { InlineNumberInput } from './InlineNumberInput';
 import type { HeatmapStyleMode, ImpulseTelemetry } from '../scene/AcousticViewport3D';
 import type {
   AcousticMetrics,
@@ -710,10 +711,21 @@ export function RightTelemetry({
 
       {/* Target SPL & Heatmap Opacity Sliders */}
       <div className="grid grid-cols-2 gap-2.5 pt-2 border-t border-white/10">
-        <div>
-          <div className="flex justify-between text-[11px] mb-1">
+        <div className="group">
+          <div className="flex items-center justify-between text-[11px] mb-1">
             <span className="text-[#9CA3AF]">目标声压</span>
-            <span className="font-mono-num text-white font-semibold">{targetSPL} dB</span>
+            <InlineNumberInput
+              value={targetSPL}
+              min={72}
+              max={105}
+              step={1}
+              decimals={0}
+              maxDecimals={0}
+              unit="dB"
+              accent={accent}
+              ariaLabel="目标声压 (dB)"
+              onChange={(v) => onTargetSPLChange(Math.round(v))}
+            />
           </div>
           <input
             type="range"
@@ -725,10 +737,22 @@ export function RightTelemetry({
             className="aura-slider"
           />
         </div>
-        <div>
-          <div className="flex justify-between text-[11px] mb-1">
+        <div className="group">
+          <div className="flex items-center justify-between text-[11px] mb-1">
             <span className="text-[#9CA3AF]">云图透明</span>
-            <span className="font-mono-num text-white font-semibold">{Math.round(heatOpacity * 100)}%</span>
+            <InlineNumberInput
+              value={heatOpacity}
+              min={0.15}
+              max={1}
+              step={0.05}
+              decimals={0}
+              maxDecimals={0}
+              displayScale={100}
+              unit="%"
+              accent={accent}
+              ariaLabel="云图透明度 (%)"
+              onChange={onHeatOpacityChange}
+            />
           </div>
           <input
             type="range"
@@ -829,21 +853,29 @@ export function RightTelemetry({
         <div className="grid grid-cols-2 gap-x-3 gap-y-2">
           {(
             [
-              { key: 'x', label: '位置 X', min: -15, max: 15, step: 0.1, suffix: 'm' },
-              { key: 'z', label: '位置 Z', min: -12, max: 12, step: 0.1, suffix: 'm' },
-              { key: 'y', label: '高度 Y', min: 1.5, max: 8.5, step: 0.1, suffix: 'm' },
-              { key: 'pan', label: '水平 Pan', min: -180, max: 180, step: 1, suffix: '°' },
-              { key: 'tilt', label: '俯仰 Tilt', min: -90, max: 30, step: 1, suffix: '°' },
-              { key: 'gain', label: '增益 Gain', min: -18, max: 6, step: 0.5, suffix: 'dB' }
+              { key: 'x', label: '位置 X', min: -15, max: 15, step: 0.1, decimals: 1, maxDecimals: 2, suffix: 'm' },
+              { key: 'z', label: '位置 Z', min: -12, max: 12, step: 0.1, decimals: 1, maxDecimals: 2, suffix: 'm' },
+              { key: 'y', label: '高度 Y', min: 1.5, max: 8.5, step: 0.1, decimals: 1, maxDecimals: 2, suffix: 'm' },
+              { key: 'pan', label: '水平 Pan', min: -180, max: 180, step: 1, decimals: 0, maxDecimals: 1, suffix: '°' },
+              { key: 'tilt', label: '俯仰 Tilt', min: -90, max: 30, step: 1, decimals: 0, maxDecimals: 1, suffix: '°' },
+              { key: 'gain', label: '增益 Gain', min: -18, max: 6, step: 0.5, decimals: 1, maxDecimals: 1, suffix: 'dB' }
             ] as const
           ).map((item) => (
-            <div key={item.key}>
-              <div className="flex justify-between text-[11px] mb-1">
+            <div key={item.key} className="group">
+              <div className="flex items-center justify-between text-[11px] mb-1">
                 <span className="text-[#9CA3AF]">{item.label}</span>
-                <span className="font-mono-num text-white font-semibold">
-                  {selectedSpeaker[item.key]}
-                  {item.suffix}
-                </span>
+                <InlineNumberInput
+                  value={selectedSpeaker[item.key]}
+                  min={item.min}
+                  max={item.max}
+                  step={item.step}
+                  decimals={item.decimals}
+                  maxDecimals={item.maxDecimals}
+                  unit={item.suffix}
+                  accent={accent}
+                  ariaLabel={item.label}
+                  onChange={(val) => onUpdateSpeaker(selectedSpeaker.id, { [item.key]: val })}
+                />
               </div>
               <input
                 type="range"
@@ -859,16 +891,25 @@ export function RightTelemetry({
         </div>
 
         {/* DSP Time-Alignment Delay */}
-        <div className="pt-1.5 border-t border-white/10">
+        <div className="group pt-1.5 border-t border-white/10">
           <div className="flex justify-between items-center text-[11px] mb-1">
             <span className="text-[#9CA3AF] flex items-center gap-1">
               <Clock className="w-3 h-3" style={{ color: accent }} />
               DSP 延时 (Delay)
             </span>
             <div className="flex items-center gap-2">
-              <span className="font-mono-num text-white font-semibold">
-                {(selectedSpeaker.delayMs ?? 0).toFixed(1)} ms
-              </span>
+              <InlineNumberInput
+                value={selectedSpeaker.delayMs ?? 0}
+                min={0}
+                max={60}
+                step={0.1}
+                decimals={1}
+                maxDecimals={2}
+                unit="ms"
+                accent={accent}
+                ariaLabel="DSP 延时 (ms)"
+                onChange={(delayMs) => onUpdateSpeaker(selectedSpeaker.id, { delayMs })}
+              />
               <button
                 type="button"
                 onClick={onAutoAlignDelays}

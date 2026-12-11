@@ -213,6 +213,101 @@ export function VenueIllustration({ sceneType, active, accent, compact = false }
           </g>
         )}
 
+        {sceneType === 'living' && (
+          <g>
+            {/* Living room boundary */}
+            <rect x="24" y="10" width="132" height="64" rx="7" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Wall TV & L/R Home Speakers */}
+            <rect x="64" y="11" width="52" height="4.5" rx="1.5" fill={strokeMain} />
+            <rect x="44" y="12" width="6" height="6" rx="1.2" fill={strokeMain} />
+            <rect x="130" y="12" width="6" height="6" rx="1.2" fill={strokeMain} />
+            <path d="M50 20 Q72 34 90 36" stroke={strokeMain} strokeWidth="1.1" strokeOpacity="0.8" />
+            <path d="M130 20 Q108 34 90 36" stroke={strokeMain} strokeWidth="1.1" strokeOpacity="0.8" />
+            {/* Coffee Table */}
+            <rect x="70" y="34" width="40" height="10" rx="2.5" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Cozy Living Sofa */}
+            <rect x="48" y="50" width="84" height="16" rx="5" fill={fillStrong} stroke={strokeMain} strokeWidth="1.3" />
+            <rect x="54" y="59" width="72" height="5" rx="2" fill={fillSoft} />
+          </g>
+        )}
+
+        {sceneType === 'home_cinema' && (
+          <g>
+            {/* Dedicated Home Cinema Room */}
+            <rect x="24" y="10" width="132" height="64" rx="7" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Wide Projection Screen */}
+            <rect x="52" y="11" width="76" height="4.5" rx="1.5" fill={strokeMain} />
+            {/* 4-corner Surround + Front L/R Speakers */}
+            <rect x="34" y="13" width="6" height="7" rx="1.2" fill={strokeMain} />
+            <rect x="140" y="13" width="6" height="7" rx="1.2" fill={strokeMain} />
+            <circle cx="32" cy="56" r="3.5" fill={strokeMain} />
+            <circle cx="148" cy="56" r="3.5" fill={strokeMain} />
+            {/* Surround convergence rings */}
+            <circle cx="90" cy="46" r="22" stroke={strokeMain} strokeWidth="1" strokeDasharray="3 2" strokeOpacity="0.6" />
+            {/* Dual Home Theater Recliner Rows */}
+            <rect x="56" y="35" width="68" height="10" rx="3" fill={fillStrong} stroke={strokeMain} strokeWidth="1.1" />
+            <rect x="50" y="52" width="80" height="12" rx="3" fill={fillStrong} stroke={strokeMain} strokeWidth="1.2" />
+          </g>
+        )}
+
+        {sceneType === 'study' && (
+          <g>
+            {/* Compact Study / Nearfield Studio */}
+            <rect x="36" y="10" width="108" height="64" rx="7" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Studio Desk + Nearfield Monitors */}
+            <rect x="56" y="16" width="68" height="16" rx="3" fill={fillStrong} stroke={strokeMain} strokeWidth="1.2" />
+            <rect x="60" y="19" width="7" height="7" rx="1.2" fill={strokeMain} />
+            <rect x="113" y="19" width="7" height="7" rx="1.2" fill={strokeMain} />
+            {/* Equilateral listening triangle to sweet spot */}
+            <path d="M65 27 L90 50 L115 27" stroke={strokeMain} strokeWidth="1.1" strokeDasharray="3 2" strokeOpacity="0.85" />
+            <circle cx="90" cy="54" r="7.5" fill={fillStrong} stroke={strokeMain} strokeWidth="1.3" />
+          </g>
+        )}
+
+        {sceneType === 'small_office' && (
+          <g>
+            {/* Small Video Conference Office */}
+            <rect x="28" y="12" width="124" height="60" rx="7" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            <rect x="66" y="11" width="48" height="4.5" rx="1.5" fill={strokeMain} />
+            {/* Soundbar / Wall Column below display */}
+            <rect x="74" y="18" width="32" height="3.5" rx="1.5" fill={strokeMain} />
+            <path d="M74 23 Q90 32 106 23" stroke={strokeMain} strokeWidth="1.1" strokeOpacity="0.7" />
+            {/* Compact Conference Table + 6 Chairs */}
+            <rect x="56" y="31" width="68" height="24" rx="6" fill={fillStrong} stroke={strokeMain} strokeWidth="1.3" />
+            {[68, 90, 112].map((cx) => (
+              <g key={cx}>
+                <circle cx={cx} cy="26" r="3" fill={fillSoft} stroke={strokeMain} strokeWidth="1" />
+                <circle cx={cx} cy="60" r="3" fill={fillSoft} stroke={strokeMain} strokeWidth="1" />
+              </g>
+            ))}
+          </g>
+        )}
+
+        {sceneType === 'open_office' && (
+          <g>
+            {/* Open-Plan Office Floor */}
+            <rect x="20" y="12" width="140" height="60" rx="6" fill={fillSoft} stroke={strokeSoft} strokeWidth="1" />
+            {/* Workstation Desk Islands */}
+            {[36, 98].map((x) =>
+              [22, 46].map((y) => (
+                <rect key={`${x}-${y}`} x={x} y={y} width="46" height="14" rx="2.5" fill={fillStrong} stroke={strokeSoft} strokeWidth="0.9" />
+              ))
+            )}
+            {/* Ceiling BGM Dispersion Nodes */}
+            {[
+              [59, 29],
+              [121, 29],
+              [59, 53],
+              [121, 53]
+            ].map(([cx, cy]) => (
+              <g key={`${cx}-${cy}`}>
+                <circle cx={cx} cy={cy} r="12" stroke={strokeMain} strokeWidth="0.9" strokeDasharray="3 2" strokeOpacity="0.6" />
+                <circle cx={cx} cy={cy} r="2.6" fill={strokeMain} />
+              </g>
+            ))}
+          </g>
+        )}
+
         {(sceneType === 'auditorium' || sceneType === 'theater') && (
           <g>
             {/* Side-section / Sloped Tiered Amphitheater View */}
